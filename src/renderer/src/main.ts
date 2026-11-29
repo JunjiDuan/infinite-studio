@@ -21,22 +21,26 @@ import {
   anyDirty,
   applyEditorOptions,
   canSave,
+  canSaveAs,
   closeAll,
   closeTab,
   cycleTab,
   findTab,
+  isUnder,
   focusNextGroup,
   followRenames,
   getEditor,
   hasItems,
   initEditor,
   moveActiveTab,
+  onSavedAs,
   openFile,
   problemCount,
   recentFile,
   reloadFromDisk,
   renderEditorTabs,
   saveActive,
+  saveActiveAs,
   saveAll,
   setTrailing,
   splitRight,
@@ -72,7 +76,7 @@ import { initMarket } from './market'
 import { initAgentTools } from './agentTools'
 import { createScmView, onScmCount, refreshScm, scheduleScmStatus } from './scm'
 import { createSearchView, focusSearch, resetSearch } from './search'
-import { addTreeMenuItems, beginCreate, createTree, invalidatePaths, render as renderTree, setTreeRoot } from './tree'
+import { addTreeMenuItems, beginCreate, createTree, invalidatePaths, render as renderTree, reveal as revealInTree, setTreeRoot } from './tree'
 import { getLocale, t } from './i18n'
 
 /* ---------------- 界面骨架 ---------------- */
@@ -102,6 +106,7 @@ const MENUS: MenuDef[] = [
       { label: t('关闭文件夹'), disabled: !state.root, run: closeFolder },
       'sep',
       { label: t('保存'), key: 'Ctrl S', disabled: !canSave(), run: () => void saveActive() },
+      { label: t('另存为…'), key: 'Ctrl Shift S', disabled: !canSaveAs(), run: () => void saveActiveAs() },
       { label: t('全部保存'), disabled: !anyDirty(), run: () => void saveAll() },
       'sep',
       { label: t('关闭标签'), key: 'Ctrl W', disabled: !activeTab(), run: () => closeTab() },
@@ -600,6 +605,11 @@ async function openFolder(path: string): Promise<void> {
   emit('root')
 }
 
+// 另存为到当前文件夹里：目录树选中新文件
+onSavedAs((p) => {
+  if (state.root && isUnder(p, state.root)) void invalidatePaths([p]).then(() => revealInTree(p))
+})
+
 // 磁盘上的变化：刷新目录树、命令面板的文件列表、已打开且没改过的文件
 window.api.fs.onChanged(async (paths) => {
   void invalidatePaths(paths)
@@ -798,6 +808,7 @@ registerCommands(() => [
       ]
     : []),
   { id: 'file.save', title: t('保存'), key: 'Ctrl S', run: saveActive },
+  { id: 'file.saveAs', title: t('另存为…'), key: 'Ctrl Shift S', run: saveActiveAs },
   { id: 'file.saveAll', title: t('全部保存'), run: saveAll },
   { id: 'file.close', title: t('关闭当前标签'), key: 'Ctrl W', run: () => closeTab() },
   { id: 'view.sidebar', title: t('显示 / 隐藏侧栏'), key: 'Ctrl B', run: toggleSidebar },
@@ -930,6 +941,7 @@ window.addEventListener(
     else if (k === 'f11' && !ctrl && debugActive()) debugStep(e.shiftKey ? 'stepOut' : 'stepIn')
     else if (k === 'f6' && !ctrl && debugActive()) debugStep('pause')
     else if (ctrl && e.shiftKey && k === 'n') window.api.win.newWindow()
+    else if (ctrl && e.shiftKey && k === 's') void saveActiveAs()
     else if (ctrl && k === 's') void saveActive()
     else if (ctrl && k === 'o') void pickFolder()
     else if (ctrl && k === 'w') closeTab()

@@ -1373,6 +1373,13 @@ export const EN: Record<string, string> = {
   '当前版本的 Gemini 命令行工具不支持在这里退出登录：在终端里运行 {0}，输入 /logout': 'This version of the Gemini CLI cannot sign out from here: run {0} in a terminal and type /logout',
   '当前版本的命令行工具不支持在这里退出登录：在终端里运行 {0}，输入 /logout': 'This version of the CLI cannot sign out from here: run {0} in a terminal and type /logout',
 
+  /* ---------- 另存为 ---------- */
+  '另存为': 'Save As',
+  '另存为…': 'Save As…',
+  '另存为失败：': 'Save As failed: ',
+  '已另存为：{0}': 'Saved as {0}',
+  '“{0}” 正在另一个标签里打开，并且有未保存的修改。\n\n请先保存或关闭那个标签，再另存为。': '"{0}" is open in another tab with unsaved changes.\n\nSave or close that tab first, then try Save As again.',
+
   /* ---------- Notebook 导出 ---------- */
   '导出': 'Export',
   '导出为 HTML、PDF、Markdown 或脚本': 'Export as HTML, PDF, Markdown or a script',

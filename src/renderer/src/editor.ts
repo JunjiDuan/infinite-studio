@@ -1,7 +1,7 @@
 import { languageFor, monaco } from './monaco'
 import { basename, h, toast } from './dom'
 import { icons } from './icons'
-import { showMenu } from './menu'
+import { showMenu, type MenuItem } from './menu'
 import { emit, isFocus, state } from './store'
 import { FONTS } from './theme'
 import { DUR, EASE, SPRING, after, animate } from './motion'
@@ -1369,6 +1369,7 @@ function createTabEl(g: Group, it: Item): HTMLElement {
         showMenu(e.clientX, e.clientY, [
           { label: t('关闭'), key: 'Ctrl W', run: () => closeItem(g, it) },
           { label: t('关闭其他'), disabled: g.items.length < 2, run: () => closeOthers(g, it) },
+          ...(isFile ? (['sep', { label: t('另存为…'), key: 'Ctrl Shift S', run: () => (show(g, it), void saveTabAs(it.doc)) }] as MenuItem[]) : []),
           'sep',
           { label: t('向左移动'), key: 'Ctrl Shift PgUp', disabled: g.items.indexOf(it) <= 0, run: () => (show(g, it), moveActiveTab(-1)) },
           { label: t('向右移动'), key: 'Ctrl Shift PgDn', disabled: g.items.indexOf(it) >= g.items.length - 1, run: () => (show(g, it), moveActiveTab(1)) },
@@ -1672,8 +1673,32 @@ export async function saveAll(): Promise<void> {
  * Monaco 模型的 URI 不能改，所以用旧内容建新模型，保留未保存状态。
  */
 export function renamePath(from: string, to: string): void {
-  for (const t of tabs.filter((x) => isUnder(x.path, from))) {
-    const newPath = normPath(to + t.path.slice(from.length))
+  for (const t of tabs.filter((x) => isUnder(x.path, from))) retargetTab(t, normPath(to + t.path.slice(from.length)))
+  // 文档预览标签只需换路径和标题
+  for (const g of groups)
+    for (const it of g.items) {
+      const spec = it.type === 'view' ? it.spec : null
+      if (!spec?.path || !isUnder(spec.path, from)) continue
+      const oldKey = pathKey(spec.path)
+      const oldPath = spec.path
+      spec.path = normPath(to + spec.path.slice(from.length))
+      moveKey(fileIds, oldPath, spec.path)
+      moveKey(gone, oldPath, spec.path)
+      spec.title = basename(spec.path)
+      // key 的结尾是路径（"preview:<路径>"、"market:<插件>:<路径>"），只换掉路径这一段
+      if (spec.key?.endsWith(oldKey)) spec.key = spec.key.slice(0, spec.key.length - oldKey.length) + pathKey(spec.path)
+      spec.onRename?.(spec.path)
+    }
+  updateTitle()
+  emit('tabs')
+}
+
+/**
+ * 把一个文件标签换到新路径（改名、移动、另存为）：内容、未保存状态、光标和滚动位置都保留，语言按新扩展名重新识别。
+ * Monaco 模型的 URI 不能改，只能用旧内容建新模型，所以撤销历史不会带过去。
+ */
+function retargetTab(t: Tab, newPath: string): void {
+  {
     const dirty = isDirty(t)
     const old = t.model
     const showing = groups.filter((g) => g.active?.type === 'file' && g.active.doc === t)
@@ -1697,23 +1722,81 @@ export function renamePath(from: string, to: string): void {
     }
     old.dispose()
   }
-  // 文档预览标签只需换路径和标题
-  for (const g of groups)
-    for (const it of g.items) {
-      const spec = it.type === 'view' ? it.spec : null
-      if (!spec?.path || !isUnder(spec.path, from)) continue
-      const oldKey = pathKey(spec.path)
-      const oldPath = spec.path
-      spec.path = normPath(to + spec.path.slice(from.length))
-      moveKey(fileIds, oldPath, spec.path)
-      moveKey(gone, oldPath, spec.path)
-      spec.title = basename(spec.path)
-      // key 的结尾是路径（"preview:<路径>"、"market:<插件>:<路径>"），只换掉路径这一段
-      if (spec.key?.endsWith(oldKey)) spec.key = spec.key.slice(0, spec.key.length - oldKey.length) + pathKey(spec.path)
-      spec.onRename?.(spec.path)
+}
+
+/* ---------------- 另存为 ---------------- */
+
+/** 当前活动标签能否“另存为”：只有文本文件标签（预览、插件编辑器、Notebook 暂不支持） */
+export function canSaveAs(): boolean {
+  return activeGroup?.active?.type === 'file'
+}
+
+/** 另存为：把当前文件写到新位置，标签换到新文件；原文件保持上次保存的样子 */
+export async function saveActiveAs(): Promise<void> {
+  const tab = activeTab()
+  if (tab) await saveTabAs(tab)
+}
+
+export async function saveTabAs(tab: Tab): Promise<boolean> {
+  const name = basename(tab.path)
+  const dot = name.lastIndexOf('.')
+  const ext = dot > 0 ? name.slice(dot + 1) : ''
+  const filters = [...(ext ? [{ name: ext.toUpperCase(), extensions: [ext] }] : []), { name: t('所有文件'), extensions: ['*'] }]
+  const picked = await window.api.fs.saveDialog({ title: t('另存为'), defaultPath: tab.path, filters })
+  if (!picked) return false
+  const to = normPath(picked)
+  // 选的就是自己：等于普通保存
+  if (samePath(to, tab.path)) return saveTab(tab)
+
+  // 目标文件正开在别的标签里：有未保存的修改就取消（直接覆盖会丢掉那些修改），没有就在写完后关掉它
+  const other = findTab(to)
+  const otherViews = allViews().filter((v) => v.path && samePath(v.path, to))
+  const dirtyThere = (other && isDirty(other)) || otherViews.some(viewDirty)
+  if (dirtyThere) {
+    alert(t('“{0}” 正在另一个标签里打开，并且有未保存的修改。\n\n请先保存或关闭那个标签，再另存为。', basename(to)))
+    return false
+  }
+
+  const content = tab.model.getValue(monaco.editor.EndOfLinePreference.TextDefined)
+  let enc = tab.enc
+  try {
+    try {
+      await window.api.fs.writeFile(to, content, enc)
+    } catch (e) {
+      // GBK 表示不了新输入的字符：问一下是否改用 UTF-8（新文件不必沿用旧编码）
+      if (enc?.encoding !== 'gbk' || !/GBK/.test(String(e))) throw e
+      if (!confirm(t('“{0}” 是 GBK 编码，但内容里有 GBK 无法表示的字符。改用 UTF-8 编码保存吗？', basename(to)))) return false
+      enc = { encoding: 'utf8', bom: false }
+      await window.api.fs.writeFile(to, content, enc)
     }
+  } catch (e) {
+    toast(t('另存为失败：') + String(e))
+    return false
+  }
+
+  if (other) closeDoc(other)
+  for (const g of [...groups]) for (const it of [...g.items]) if (it.type === 'view' && otherViews.includes(it.spec)) closeItem(g, it)
+
+  // 原文件没保存的修改不写回去：这个标签直接变成新文件，而且是“已保存”的状态
+  retargetTab(tab, to)
+  tab.enc = enc
+  tab.lossy = false
+  tab.savedVersion = tab.model.getAlternativeVersionId()
+  gone.delete(pathKey(to))
+  fileIds.delete(pathKey(to))
+  void rememberId(to)
+  fire('saved', tab)
   updateTitle()
   emit('tabs')
+  savedAsListeners.forEach((fn) => fn(to))
+  toast(t('已另存为：{0}', basename(to)))
+  return true
+}
+
+const savedAsListeners: ((path: string) => void)[] = []
+/** 另存为成功后（目录树用它选中新文件） */
+export function onSavedAs(fn: (path: string) => void): void {
+  savedAsListeners.push(fn)
 }
 
 /* ---------------- 跟随外部改名 ---------------- */
