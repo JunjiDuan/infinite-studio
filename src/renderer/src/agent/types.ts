@@ -137,6 +137,21 @@ export interface LoginMethod {
   hint: string
   /** 需要用户输入的内容（例如 API Key），没有则直接开始 */
   input?: { label: string; placeholder: string; secret?: boolean }
+  /** 多项输入（例如自定义接口的地址、Key、模型），提交时放在 LoginUi.values 里 */
+  fields?: LoginField[]
+}
+
+export interface LoginField {
+  id: string
+  label: string
+  placeholder?: string
+  secret?: boolean
+  /** 预填值 */
+  value?: string
+  /** 有选项时显示为下拉框 */
+  options?: { value: string; label: string }[]
+  /** 字段下方的说明 */
+  hint?: string
 }
 
 /** 登录卡片提供给驱动的操作 */
@@ -156,6 +171,8 @@ export interface LoginUi {
   waiting?(text: string, check: () => Promise<string | void> | void): void
   /** 登录方式附带的输入（API Key） */
   readonly input?: string
+  /** 登录方式附带的多项输入（LoginMethod.fields），按字段 id */
+  readonly values?: Record<string, string>
 }
 
 /** 界面提供给驱动的操作 */

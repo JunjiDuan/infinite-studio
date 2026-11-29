@@ -1,4 +1,4 @@
-import { AGENT_MODES, type LoginEvent, type SessionInfo } from '../../../shared/agents'
+import { AGENT_MODES, type DeepseekCustomEndpoint, type DeepseekKeyStatus, type LoginEvent, type SessionInfo } from '../../../shared/agents'
 import type { PluginDef } from '../../../shared/plugins'
 import { listen, unlisten } from './bus'
 import { describe } from './claude'
@@ -82,6 +82,8 @@ export class AcpDriver implements Driver {
   /** listSessions 记下的会话目录（DeepSeek 的 session/resume 要求原工作区） */
   private sessionCwd = new Map<string, string>()
   private disposed = false
+  /** DeepSeek：当前的自定义接口（没有则用官方 API） */
+  private dsCustom?: DeepseekCustomEndpoint
 
   constructor(
     private host: ChatHost,
@@ -122,11 +124,10 @@ export class AcpDriver implements Driver {
   async start(): Promise<void> {
     await this.ensure()
     if (this.plugin === 'deepseek') {
-      const st = await window.api.agent.deepseekKeyStatus().catch(() => null)
-      this.account = st?.configured ? t('API Key {0}', st.masked ?? '') : undefined
+      const st = await this.deepseekStatus()
       this.host.capabilities()
       // 没有 Key 也能建会话（读取模型列表），发消息时才需要
-      if (st && !st.configured) this.host.note(t('还没有配置 DeepSeek API Key，点击登录填写'), 'action')
+      if (st && !st.configured && !st.custom) this.host.note(t('还没有配置 DeepSeek API Key，点击登录填写'), 'action')
     }
     // 先建好会话：拿到模型、思考强度、命令列表
     try {
@@ -489,27 +490,74 @@ export class AcpDriver implements Driver {
 
   /* ---------------- 登录 ---------------- */
 
+  /** DeepSeek：读取 Key / 自定义接口状态，更新账号显示 */
+  private async deepseekStatus(): Promise<DeepseekKeyStatus | null> {
+    const st = await window.api.agent.deepseekKeyStatus().catch(() => null)
+    this.dsCustom = st?.custom
+    this.account = st?.custom ? t('自定义接口 {0}', hostOf(st.custom.baseUrl)) : st?.configured ? t('API Key {0}', st.masked ?? '') : undefined
+    return st
+  }
+
   get loginMethods(): LoginMethod[] {
     if (this.isAntigravity) return [{ id: 'google', label: t('使用 Google 账号登录'), hint: t('在浏览器中完成登录；个人 Google 账号（免费、Pro、Ultra）都可以使用') }]
     if (this.isKimi) return [{ id: 'kimi', label: t('使用 Kimi 账号登录'), hint: t('在浏览器中确认设备码，Kimi 会员或 Kimi Code 套餐') }]
+    const c = this.dsCustom
     return [
       {
         id: 'apiKey',
         label: t('使用 DeepSeek API Key'),
         hint: t('在 platform.deepseek.com 创建，按用量计费；保存在 ~/.dsh/.credentials.yaml'),
         input: { label: 'DeepSeek API Key', placeholder: 'sk-…', secret: true }
+      },
+      {
+        id: 'custom',
+        label: c ? t('修改自定义接口') : t('使用自定义接口'),
+        hint: t('学校、公司或第三方提供的 OpenAI 兼容接口（例如港科大课程 LLM API）'),
+        fields: [
+          { id: 'baseUrl', label: t('接口地址'), placeholder: 'http://sccpu6.cse.ust.hk/v1', value: c?.baseUrl, hint: t('填到 /v1 这一级，请求会发到 {地址}/chat/completions') },
+          { id: 'key', label: 'API Key', placeholder: c ? t('留空则沿用已保存的 Key') : '', secret: true },
+          {
+            id: 'auth',
+            label: t('Key 的发送方式'),
+            value: c?.auth ?? 'bearer',
+            options: [
+              { value: 'bearer', label: 'Authorization: Bearer <key>' },
+              { value: 'api-key', label: t('api-key 请求头（Azure API 网关）') }
+            ]
+          },
+          { id: 'models', label: t('模型名称'), placeholder: 'deepseek-flash', value: c?.models.join(', '), hint: t('多个用逗号分隔，第一个为默认模型') }
+        ]
       }
     ]
   }
 
   async login(method: string, ui: LoginUi): Promise<void> {
     if (this.isAntigravity) return this.antigravityLogin(ui)
+    if (!this.isKimi && method === 'custom') {
+      const v = ui.values ?? {}
+      if (!v.baseUrl) throw new Error(t('请输入接口地址'))
+      if (!v.key && !this.dsCustom) throw new Error(t('请输入 API Key'))
+      // 先启动一次，确保 dsh 已经生成 acp profile
+      await this.ensure()
+      await window.api.agent.setDeepseekCustom({
+        baseUrl: v.baseUrl,
+        key: v.key ?? '',
+        auth: v.auth === 'api-key' ? 'api-key' : 'bearer',
+        models: (v.models ?? '').split(/[,，\s]+/).filter(Boolean)
+      })
+      // patch 层只在启动时读取：重启进程
+      this.stopProcess()
+      await this.deepseekStatus()
+      await this.ensureSession()
+      this.host.capabilities()
+      return
+    }
     if (!this.isKimi) {
       const key = ui.input?.trim()
       if (!key) throw new Error(t('请输入 API Key'))
       await window.api.agent.setDeepseekKey(key)
-      const st = await window.api.agent.deepseekKeyStatus().catch(() => null)
-      this.account = t('API Key {0}', st?.masked ?? '')
+      // 正在用自定义接口时，官方 Key 只是存起来（模型选择里可切回 DeepSeek 官方）
+      await this.deepseekStatus()
       // 凭据文件会被正在运行的进程自动重新读取；还没有会话时顺便建好
       await this.ensureSession().catch(() => {})
       this.host.capabilities()
@@ -585,6 +633,16 @@ export class AcpDriver implements Driver {
 
   async logout(): Promise<void> {
     if (!this.isKimi && !this.isAntigravity) {
+      // 先退出自定义接口（回到官方 DeepSeek），再次退出才删官方 Key
+      if (this.dsCustom) {
+        await window.api.agent.setDeepseekCustom(null)
+        this.stopProcess()
+        await this.deepseekStatus()
+        this.host.capabilities()
+        await this.ensureSession().catch(() => {})
+        this.host.capabilities()
+        return
+      }
       const st = await window.api.agent.deepseekKeyStatus().catch(() => null)
       if (st?.source === 'env') throw new Error(t('API Key 来自环境变量 DEEPSEEK_API_KEY 或 ~/.dsh/.env，请在那里删除'))
       await window.api.agent.setDeepseekKey(null)
@@ -1008,6 +1066,14 @@ function todoStatus(s: unknown): Todo['status'] {
 function todosFrom(i: Any): Todo[] {
   const list: Any[] = Array.isArray(i?.todos) ? i.todos : []
   return list.map((x) => ({ content: String(x.content ?? x.title ?? x.text ?? ''), status: todoStatus(x.status), activeForm: x.activeForm ?? undefined })).filter((x) => x.content)
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
 }
 
 function rpcError(e: Any): string {

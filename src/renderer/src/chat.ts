@@ -633,7 +633,7 @@ class ChatView implements ChatHost {
         ...this.driver.loginMethods.map((m) =>
           h(
             'button',
-            { class: 'login-method', onClick: () => (m.input ? askInput(m) : void start(m)) },
+            { class: 'login-method', onClick: () => (m.fields ? askFields(m) : m.input ? askInput(m) : void start(m)) },
             h('span', { class: 'login-method-name' }, m.label),
             h('span', { class: 'login-method-hint' }, m.hint)
           )
@@ -659,7 +659,31 @@ class ChatView implements ChatHost {
       inp.focus()
     }
 
-    const start = async (m: LoginMethod, input?: string) => {
+    const askFields = (m: LoginMethod) => {
+      const ctrls = m.fields!.map((f) => {
+        const el = f.options
+          ? (h('select', { class: 'ai-select' }, ...f.options.map((o) => h('option', { value: o.value }, o.label))) as HTMLSelectElement)
+          : (h('input', { class: 'text-input', type: f.secret ? 'password' : 'text', placeholder: f.placeholder ?? '', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement)
+        if (f.value !== undefined) el.value = f.value
+        return { f, el }
+      })
+      const go = () => {
+        const values = Object.fromEntries(ctrls.map(({ f, el }) => [f.id, el.value.trim()]))
+        void start(m, undefined, values)
+      }
+      for (const { el } of ctrls) {
+        el.addEventListener('keydown', (e) => {
+          if ((e as KeyboardEvent).key === 'Enter') go()
+        })
+      }
+      body.replaceChildren(
+        ...ctrls.flatMap(({ f, el }) => [h('label', { class: 'login-label' }, f.label), el, ...(f.hint ? [h('div', { class: 'login-label' }, f.hint)] : [])]),
+        h('div', { class: 'login-actions' }, h('button', { class: 'btn small primary', onClick: go }, t('保存')), h('button', { class: 'btn small', onClick: choose }, t('返回')))
+      )
+      ctrls.find(({ el }) => !el.value)?.el.focus()
+    }
+
+    const start = async (m: LoginMethod, input?: string, values?: Record<string, string>) => {
       const status = h('div', { class: 'login-status' }, t('正在开始登录…'))
       const extra = h('div', { class: 'login-extra' })
       let cancelFn: (() => void) | null = null
@@ -690,6 +714,7 @@ class ChatView implements ChatHost {
       )
       const ui: LoginUi = {
         input,
+        values,
         url: (url, open) => {
           if (open) window.open(url)
           status.textContent = t('已在浏览器中打开登录页，请在网页上完成登录，完成后这里会自动继续。')

@@ -1,4 +1,4 @@
-import type { AgentStart, ClaudeLoginMethod, LoginEvent, SessionInfo, DailyUsage } from './agents'
+import type { AgentStart, ClaudeLoginMethod, LoginEvent, SessionInfo, DailyUsage, DeepseekCustomEndpoint, DeepseekKeyStatus } from './agents'
 import type { IdeToolResult } from './ide'
 import type { AiChatRequest, AiCompleteRequest, AiFeatureSettings, AiProviderId, AiProviderStatus, AiResult, AiSnippet, AiIndexStatus } from './ai'
 import type { LocalePack, MarketResult, PluginManifest, PluginStatus, RemotePlugin, RunPlan } from './plugins'
@@ -553,9 +553,11 @@ export interface Api {
     /** Kimi：运行 `kimi login`（设备码），返回登录流程 id；进度通过 onLogin 推送 */
     kimiLogin(): Promise<number>
     /** DeepSeek：是否配置了 API Key（只返回掩码） */
-    deepseekKeyStatus(): Promise<{ configured: boolean; masked?: string; source?: 'file' | 'env' }>
+    deepseekKeyStatus(): Promise<DeepseekKeyStatus>
     /** DeepSeek：保存 API Key 到 ~/.dsh/.credentials.yaml；null 删除 */
     setDeepseekKey(key: string | null): Promise<void>
+    /** DeepSeek：设置自定义 OpenAI 兼容接口（写进 acp profile 的 patch 层）；null 删除 */
+    setDeepseekCustom(cfg: (DeepseekCustomEndpoint & { key: string }) | null): Promise<void>
     /** DeepSeek：从本地日志读会话标题和更新时间（空会话不返回） */
     deepseekSessionMeta(ids: string[]): Promise<Record<string, { title: string; updatedAt: number }>>
     /** 按天汇总本地会话记录里的 token 消耗 */

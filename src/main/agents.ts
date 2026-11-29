@@ -7,7 +7,7 @@ import path from 'node:path'
 import readline from 'node:readline'
 import zlib from 'node:zlib'
 import { PLUGINS } from '../shared/plugins'
-import { ACP_ARGS, CLAUDE_MODES, type AgentStart, type ClaudeLoginMethod, type LoginEvent, type SessionInfo } from '../shared/agents'
+import { ACP_ARGS, CLAUDE_MODES, type AgentStart, type ClaudeLoginMethod, type DeepseekCustomEndpoint, type DeepseekKeyStatus, type LoginEvent, type SessionInfo } from '../shared/agents'
 import { resolveLaunch } from './plugins'
 import { PANEL_MCP_SERVER, PANEL_TOOLS } from '../shared/ide'
 import { codexMcpArgs } from './mcpBridge'
@@ -620,10 +620,11 @@ export async function deepseekHarnessKey(): Promise<{ key: string; source: 'file
   return d ? { key: d, source: 'env' } : null
 }
 
-async function deepseekKeyStatus(): Promise<{ configured: boolean; masked?: string; source?: 'file' | 'env' }> {
-  const found = await deepseekHarnessKey()
+async function deepseekKeyStatus(): Promise<DeepseekKeyStatus> {
+  const [found, custom] = await Promise.all([deepseekHarnessKey(), deepseekCustomEndpoint()])
   const mask = (k: string) => (k.length > 12 ? `${k.slice(0, 5)}…${k.slice(-4)}` : '••••')
-  return found ? { configured: true, masked: mask(found.key), source: found.source } : { configured: false }
+  const base: DeepseekKeyStatus = found ? { configured: true, masked: mask(found.key), source: found.source } : { configured: false }
+  return custom ? { ...base, custom } : base
 }
 
 async function setDeepseekKey(key: string | null): Promise<void> {
@@ -631,15 +632,129 @@ async function setDeepseekKey(key: string | null): Promise<void> {
     key = String(key).trim()
     if (!key || key.length > 512 || /[\r\n]/.test(key)) throw new Error(tm('API Key 格式不正确'))
   }
+  await writeRef(DSH_KEY, key)
+}
+
+/** 在凭据文件的 refs 下写入（null 删除）一个键 */
+async function writeRef(name: string, value: string | null): Promise<void> {
   const file = credFile()
   const text = await fs.readFile(file, 'utf8').catch((e: NodeJS.ErrnoException) => {
     if (e.code === 'ENOENT') return ''
     throw e
   })
-  const next = setRef(text, DSH_KEY, key)
+  const next = setRef(text, name, value)
   if (next === text) return
   await fs.mkdir(path.dirname(file), { recursive: true })
   await fs.writeFile(file, next, { encoding: 'utf8', mode: 0o600 })
+}
+
+/* ---------------- DeepSeek Harness 自定义接口（OpenAI 兼容，例如学校 / 公司网关） ----------------
+ * 写进 acp profile 的用户 patch 层（~/.dsh/profiles/acp/cordis.patch.yml）里一段由编辑器管理的块：
+ * 给 llm-pi-ai 加一条 provider 路由，并把 acp / agent-default-model 的默认模型指向它。
+ * Key 存在凭据文件 refs.DSH_CUSTOM_API_KEY（以 Bearer 发送）；网关要求 api-key 请求头时，
+ * patch 里只能写明文请求头（dsh 的 headers 是静态字符串）。patch 文件里用户自己的条目原样保留。 */
+
+const CUSTOM_KEY = 'DSH_CUSTOM_API_KEY'
+// 用 pi-ai 内置目录里的 deepseek 路由、只换 baseURL：deepseek-flash 等目录里有的模型继承上下文长度、
+// 思考参数和 reasoning_content 回放设置（多轮工具调用必需）；目录外的模型名按手动声明处理
+const CUSTOM_ROUTE = 'deepseek'
+const BLOCK_BEGIN = '# >>> Infinite Studio: custom endpoint (managed by the editor, edit it there)'
+const BLOCK_END = '# <<< Infinite Studio: custom endpoint'
+
+function patchFile(): string {
+  return path.join(dshHome(), 'profiles', 'acp', 'cordis.patch.yml')
+}
+
+/** 去掉编辑器管理的块，返回剩下的文本和块里记下的配置 */
+function splitPatch(text: string): { rest: string[]; meta: DeepseekCustomEndpoint | null } {
+  const lines = text.split(/\r?\n/)
+  const rest: string[] = []
+  let meta: DeepseekCustomEndpoint | null = null
+  let inBlock = false
+  for (const l of lines) {
+    if (l.trim() === BLOCK_BEGIN) inBlock = true
+    else if (l.trim() === BLOCK_END) inBlock = false
+    else if (!inBlock) rest.push(l)
+    else if (l.startsWith('# meta: ')) {
+      try {
+        meta = JSON.parse(l.slice(8))
+      } catch {
+        /* 损坏的块：当作没配置 */
+      }
+    }
+  }
+  return { rest, meta }
+}
+
+async function deepseekCustomEndpoint(): Promise<DeepseekCustomEndpoint | null> {
+  const text = await fs.readFile(patchFile(), 'utf8').catch(() => '')
+  const { meta } = splitPatch(text)
+  return meta && meta.baseUrl && meta.models?.length ? meta : null
+}
+
+async function setDeepseekCustom(cfg: (DeepseekCustomEndpoint & { key?: string }) | null): Promise<void> {
+  const file = patchFile()
+  const text = await fs.readFile(file, 'utf8').catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null
+    throw e
+  })
+  if (text === null) {
+    // profile 由 dsh 第一次启动时生成；没有时不自己造目录
+    if (cfg === null) return
+    throw new Error(tm('还没有找到 DeepSeek Harness 的 acp 配置，请先打开一次 DeepSeek 对话'))
+  }
+  let meta: DeepseekCustomEndpoint | null = null
+  let key: string | null = null
+  if (cfg) {
+    const baseUrl = String(cfg.baseUrl ?? '').trim().replace(/\/+$/, '')
+    if (!/^https?:\/\/[^\s/]+/i.test(baseUrl) || /[\r\n"]/.test(baseUrl)) throw new Error(tm('接口地址必须以 http:// 或 https:// 开头'))
+    const models = [...new Set((cfg.models ?? []).map((m) => String(m).trim()).filter(Boolean))]
+    if (!models.length || models.some((m) => m.length > 200 || /[\r\n]/.test(m))) throw new Error(tm('请填写模型名称'))
+    key = String(cfg.key ?? '').trim()
+    // 修改已有配置时 Key 留空：沿用凭据文件里保存的那个
+    if (!key) {
+      const saved = (await fs.readFile(credFile(), 'utf8').catch(() => '')).match(new RegExp(`^\\s+["']?${CUSTOM_KEY}["']?\\s*:\\s*(.+)$`, 'm'))
+      key = saved ? yamlScalar(saved[1]) : ''
+    }
+    if (!key || key.length > 512 || /[\r\n]/.test(key)) throw new Error(tm('API Key 格式不正确'))
+    meta = { baseUrl, models, auth: cfg.auth === 'api-key' ? 'api-key' : 'bearer' }
+  }
+  const { rest } = splitPatch(text)
+  // 用户层是一个 YAML 数组：空数组写成 `[]`，有条目时是块序列。流式写法的非空数组没法安全地追加
+  const body = rest.filter((l) => l.trim() !== '[]')
+  if (body.some((l) => /^\s*\[/.test(l) && !/^\s*#/.test(l))) throw new Error(tm('cordis.patch.yml 不是块格式的列表，请手动编辑：{0}', file))
+  while (body.length && body[body.length - 1].trim() === '') body.pop()
+  const hasEntries = body.some((l) => /^-\s/.test(l))
+  const out = [...body]
+  if (meta) {
+    const q = (s: string) => JSON.stringify(s)
+    out.push(
+      BLOCK_BEGIN,
+      `# meta: ${JSON.stringify(meta)}`,
+      '- id: llm-pi-ai',
+      '  config:',
+      '    providers:',
+      `      ${CUSTOM_ROUTE}:`,
+      `        displayName: ${q(new URL(meta.baseUrl).host)}`,
+      '        api: openai-completions',
+      `        baseURL: ${q(meta.baseUrl)}`,
+      `        apiKeyEnv: ${CUSTOM_KEY}`,
+      ...(meta.auth === 'api-key' ? ['        headers:', `          api-key: ${q(key!)}`] : []),
+      '        models:',
+      ...meta.models.map((m) => `          - id: ${q(m)}`),
+      '- id: acp',
+      '  config:',
+      `    provider: ${CUSTOM_ROUTE}`,
+      `    model: ${q(meta.models[0])}`,
+      '- id: agent-default-model',
+      '  config:',
+      `    provider: ${CUSTOM_ROUTE}`,
+      `    model: ${q(meta.models[0])}`,
+      BLOCK_END
+    )
+  } else if (!hasEntries) out.push('[]')
+  await writeRef(CUSTOM_KEY, key)
+  await fs.writeFile(file, out.join('\n') + '\n', { encoding: 'utf8', mode: 0o600 })
 }
 
 /* ---------------- DeepSeek 历史会话（session/resume 不回放，读本地日志） ---------------- */
@@ -794,6 +909,7 @@ export function registerAgentIpc(): void {
   ipcMain.handle('agent:kimiLogin', (e) => kimiLogin(e.sender))
   ipcMain.handle('agent:deepseekKeyStatus', () => deepseekKeyStatus())
   ipcMain.handle('agent:setDeepseekKey', (_e, key: string | null) => setDeepseekKey(typeof key === 'string' ? key : null))
+  ipcMain.handle('agent:setDeepseekCustom', (_e, cfg: unknown) => setDeepseekCustom(cfg && typeof cfg === 'object' ? (cfg as DeepseekCustomEndpoint & { key?: string }) : null))
   ipcMain.handle('agent:claudeLogin', (e, method: ClaudeLoginMethod) => claudeLogin(e.sender, method === 'console' ? 'console' : 'claudeai'))
   ipcMain.on('agent:loginWrite', (e, id: number, text: string) => {
     const r = logins.get(id)

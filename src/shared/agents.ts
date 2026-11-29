@@ -90,6 +90,24 @@ export type LoginEvent =
   | { type: 'output'; text: string }
   | { type: 'exit'; ok: boolean; message?: string }
 
+/** DeepSeek Harness 的自定义 OpenAI 兼容接口（学校 / 公司网关等），不含 Key */
+export interface DeepseekCustomEndpoint {
+  /** 例如 https://hkust.azure-api.net/hkust-genai/v1（请求发到 {baseUrl}/chat/completions） */
+  baseUrl: string
+  /** 模型名，第一个为默认 */
+  models: string[]
+  /** Key 的发送方式：Authorization: Bearer，或 api-key 请求头（Azure API Management 网关） */
+  auth: 'bearer' | 'api-key'
+}
+
+export interface DeepseekKeyStatus {
+  /** 是否配置了官方 DeepSeek API Key */
+  configured: boolean
+  masked?: string
+  source?: 'file' | 'env'
+  custom?: DeepseekCustomEndpoint
+}
+
 /** 历史会话 */
 export interface SessionInfo {
   id: string

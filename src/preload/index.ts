@@ -171,6 +171,7 @@ const api: Api = {
     kimiLogin: () => ipcRenderer.invoke('agent:kimiLogin'),
     deepseekKeyStatus: () => ipcRenderer.invoke('agent:deepseekKeyStatus'),
     setDeepseekKey: (key) => ipcRenderer.invoke('agent:setDeepseekKey', key),
+    setDeepseekCustom: (cfg) => ipcRenderer.invoke('agent:setDeepseekCustom', cfg),
     deepseekSessionMeta: (ids) => ipcRenderer.invoke('agent:deepseekSessionMeta', ids),
     dailyUsage: (plugin) => ipcRenderer.invoke('agent:dailyUsage', plugin),
     mcpServers: () => ipcRenderer.invoke('agent:mcpServers')

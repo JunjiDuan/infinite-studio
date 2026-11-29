@@ -438,6 +438,16 @@ export const EN: Record<string, string> = {
   '自动批准': 'Auto approve',
   '请先登录 Kimi 账号': 'Sign in to your Kimi account first',
   '还没有配置 DeepSeek API Key，点击登录填写': 'No DeepSeek API key yet; click Sign in to enter one',
+  '自定义接口 {0}': 'Custom endpoint {0}',
+  修改自定义接口: 'Edit custom endpoint',
+  使用自定义接口: 'Use a custom endpoint',
+  '学校、公司或第三方提供的 OpenAI 兼容接口（例如港科大课程 LLM API）': 'An OpenAI-compatible endpoint from your school, company or a third party (e.g. the HKUST course LLM API)',
+  '填到 /v1 这一级，请求会发到 {地址}/chat/completions': 'Up to the /v1 level; requests go to {URL}/chat/completions',
+  '留空则沿用已保存的 Key': 'Leave blank to keep the saved key',
+  'Key 的发送方式': 'How to send the key',
+  'api-key 请求头（Azure API 网关）': 'api-key header (Azure API gateway)',
+  '多个用逗号分隔，第一个为默认模型': 'Separate several with commas; the first is the default',
+  请输入接口地址: 'Enter the endpoint URL',
   'API Key {0}': 'API key {0}',
 
   /* ---------- 编辑器 ---------- */
