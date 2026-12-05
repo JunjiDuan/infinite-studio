@@ -2,6 +2,9 @@ import type { FontId, Settings, Space, ThemeId } from '../../shared/types'
 import { isHex } from './theme'
 import { LOCALE_CODE_RE } from '../../shared/plugins'
 
+/** “打开最近的文件”记住的条数 */
+export const MAX_RECENT_FILES = 15
+
 export const DEFAULT_SPACE: Space = { theme: 'dusk', accent: '#6E9BFF', font: 'jet', size: 14 }
 
 const THEME_IDS: ThemeId[] = ['dusk', 'ink', 'graphite', 'paper', 'forest', 'tide', 'mocha', 'mist']
@@ -94,6 +97,7 @@ export async function loadSettings(): Promise<void> {
   state.settings = {
     space: sanitizeSpace(s.space),
     recentFolders: Array.isArray(s.recentFolders) ? s.recentFolders.filter((x) => typeof x === 'string').slice(0, 8) : [],
+    recentFiles: Array.isArray(s.recentFiles) ? s.recentFiles.filter((x) => typeof x === 'string').slice(0, MAX_RECENT_FILES) : undefined,
     wordWrap: !!s.wordWrap,
     panelHeight: typeof s.panelHeight === 'number' ? Math.max(120, Math.min(2000, s.panelHeight)) : undefined,
     sidebarWidth: typeof s.sidebarWidth === 'number' ? Math.max(170, Math.min(800, s.sidebarWidth)) : undefined,

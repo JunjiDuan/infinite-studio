@@ -96,6 +96,14 @@ export function registerFsIpc(): void {
     return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0]
   })
 
+  ipcMain.handle('fs:openFileDialog', async (e, defaultPath?: string) => {
+    const w = senderWindow(e)
+    const opts: Electron.OpenDialogOptions = { title: tm('打开文件'), properties: ['openFile', 'multiSelections'] }
+    if (typeof defaultPath === 'string' && defaultPath) opts.defaultPath = defaultPath
+    const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
+    return r.canceled ? [] : r.filePaths
+  })
+
   ipcMain.handle('fs:readDir', async (_e, dir: string): Promise<DirEntry[]> => {
     const items = await fs.readdir(dir, { withFileTypes: true })
     return items

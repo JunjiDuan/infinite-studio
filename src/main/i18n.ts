@@ -143,6 +143,7 @@ const EN: Record<string, string> = {
   '图片超过 20 MB': 'Image exceeds 20 MB',
   '非法文件名：{0}': 'Invalid file name: {0}',
   打开文件夹: 'Open Folder',
+  打开文件: 'Open File',
   '出于安全考虑，不直接运行可执行文件或脚本': 'For safety, executables and scripts are not run directly',
   '已存在同名文件：{0}': 'A file with this name already exists: {0}',
   '找不到文件夹 {0}': 'Folder not found: {0}',

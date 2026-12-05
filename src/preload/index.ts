@@ -35,6 +35,7 @@ const api: Api = {
   },
   fs: {
     openFolderDialog: () => ipcRenderer.invoke('fs:openFolderDialog'),
+    openFileDialog: (defaultPath) => ipcRenderer.invoke('fs:openFileDialog', defaultPath),
     readDir: (dir) => ipcRenderer.invoke('fs:readDir', dir),
     readFile: (p) => ipcRenderer.invoke('fs:readFile', p),
     writeFile: (p, content, enc) => ipcRenderer.invoke('fs:writeFile', p, content, enc),

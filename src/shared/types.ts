@@ -17,6 +17,8 @@ export interface Space {
 export interface Settings {
   space: Space
   recentFolders: string[]
+  /** 最近打开的文件（新的在前） */
+  recentFiles?: string[]
   wordWrap: boolean
   /** 终端面板高度（px） */
   panelHeight?: number
@@ -374,6 +376,8 @@ export interface Api {
   }
   fs: {
     openFolderDialog(): Promise<string | null>
+    /** 选择要打开的文件（可多选）；取消时为空数组 */
+    openFileDialog(defaultPath?: string): Promise<string[]>
     readDir(dir: string): Promise<DirEntry[]>
     readFile(path: string): Promise<ReadResult>
     /** enc 不传时按 UTF-8（无 BOM）写 */

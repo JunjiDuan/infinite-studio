@@ -155,6 +155,8 @@ interface Preview {
   /** 每次加载递增，丢弃过期的异步结果 */
   seq: number
   reloadTimer?: ReturnType<typeof setTimeout>
+  /** 跨重新加载保留的查看状态（文件在磁盘上变了重新渲染时，缩放、工作表、滚动位置不能回到初始） */
+  memo: { zoom?: number; fit?: boolean; sheet?: string; sheetTop?: number; sheetLeft?: number }
 }
 
 const previews = new Set<Preview>()
@@ -185,7 +187,8 @@ export function openPreview(path: string, kind: Kind): void {
     body,
     cleanup: null,
     zoomer: null,
-    seq: 0
+    seq: 0,
+    memo: {}
   }
   const actions = h(
     'div',
@@ -570,6 +573,8 @@ async function renderPdf(ctx: RenderCtx): Promise<() => void> {
     (v) => {
       fitMode = false
       fitBtn.classList.remove('on')
+      ctx.p.memo.fit = false
+      ctx.p.memo.zoom = v
       applyScale(v)
     },
     ZOOM_STEPS,
@@ -579,6 +584,7 @@ async function renderPdf(ctx: RenderCtx): Promise<() => void> {
   const fit = () => {
     fitMode = true
     fitBtn.classList.add('on')
+    ctx.p.memo.fit = true
     applyScale(fitScale())
     zoomLabel.textContent = `${Math.round(scale * 100)}%`
   }
@@ -600,8 +606,15 @@ async function renderPdf(ctx: RenderCtx): Promise<() => void> {
   setInfo(ctx.p, t('{0} 页', n), fmtSize(ctx.size))
   ctx.after = () => {
     lastWidth = ctx.p.body.clientWidth
-    scale = fitScale()
-    fitBtn.classList.add('on')
+    // 重新加载（文件在磁盘上变了）时沿用之前的缩放
+    const memo = ctx.p.memo
+    if (memo.fit === false && memo.zoom) {
+      fitMode = false
+      scale = memo.zoom
+    } else {
+      scale = fitScale()
+      fitBtn.classList.add('on')
+    }
     zoomLabel.textContent = `${Math.round(scale * 100)}%`
     sizePages()
     for (const pg of pages) io.observe(pg.el)
@@ -641,13 +654,14 @@ async function renderDocx(ctx: RenderCtx): Promise<() => void> {
     useBase64URL: false
   })
   ctx.host.append(styles, doc)
-  let zoom = 1
+  let zoom = ctx.p.memo.zoom ?? 1
+  if (zoom !== 1) doc.style.zoom = String(zoom)
   ctx.controls.append(
     zoomControls(
       ctx,
       () => zoom,
       (v) => {
-        zoom = v
+        zoom = ctx.p.memo.zoom = v
         doc.style.zoom = String(v)
       }
     )
@@ -680,19 +694,33 @@ async function renderSheet(ctx: RenderCtx): Promise<void> {
   ctx.host.classList.add('dp-sheet')
   ctx.host.append(tableHost, note, tabs)
 
-  let zoom = 1
+  let zoom = ctx.p.memo.zoom ?? 1
+  if (zoom !== 1) tableHost.style.setProperty('--sheet-zoom', String(zoom))
   ctx.controls.append(
     zoomControls(
       ctx,
       () => zoom,
       (v) => {
-        zoom = v
+        zoom = ctx.p.memo.zoom = v
         tableHost.style.setProperty('--sheet-zoom', String(v))
       }
     )
   )
+  // 记住滚动位置：重新加载后回到原来看的地方
+  tableHost.addEventListener(
+    'scroll',
+    () => {
+      ctx.p.memo.sheetTop = tableHost.scrollTop
+      ctx.p.memo.sheetLeft = tableHost.scrollLeft
+    },
+    { passive: true }
+  )
 
   const show = (name: string) => {
+    if (ctx.p.memo.sheet !== name) {
+      ctx.p.memo.sheet = name
+      ctx.p.memo.sheetTop = ctx.p.memo.sheetLeft = 0
+    }
     for (const b of tabs.children) b.setAttribute('aria-selected', String((b as HTMLElement).dataset.name === name))
     const ws = wb.Sheets[name]
     const ref = ws?.['!ref']
@@ -755,7 +783,8 @@ async function renderSheet(ctx: RenderCtx): Promise<void> {
     }
     table.append(thead, tbody)
     tableHost.replaceChildren(table)
-    tableHost.scrollTop = tableHost.scrollLeft = 0
+    tableHost.scrollTop = ctx.p.memo.sheetTop ?? 0
+    tableHost.scrollLeft = ctx.p.memo.sheetLeft ?? 0
     const totalRows = range.e.r - range.s.r + 1
     const totalCols = range.e.c - range.s.c + 1
     const truncated = totalRows > rows || totalCols > cols
@@ -775,7 +804,16 @@ async function renderSheet(ctx: RenderCtx): Promise<void> {
     )
   }
   const firstVisible = names.find((n) => !wb.Workbook?.Sheets?.find((s) => s.name === n)?.Hidden) ?? names[0]
-  show(firstVisible)
+  // 重新加载：留在原来的工作表（还在的话）
+  const keep = ctx.p.memo.sheet
+  show(keep && names.includes(keep) ? keep : firstVisible)
+  // 首次渲染时 tableHost 还没挂进页面，滚动位置要等挂上之后再设
+  const top = ctx.p.memo.sheetTop ?? 0
+  const left = ctx.p.memo.sheetLeft ?? 0
+  ctx.after = () => {
+    tableHost.scrollTop = top
+    tableHost.scrollLeft = left
+  }
 }
 
 /* ---------- PowerPoint（JSZip 解析，大纲方式） ---------- */
@@ -904,13 +942,14 @@ async function renderPptx(ctx: RenderCtx): Promise<() => void> {
     ctx.host.append(card)
   }
 
-  let zoom = 1
+  let zoom = ctx.p.memo.zoom ?? 1
+  if (zoom !== 1) ctx.host.style.zoom = String(zoom)
   ctx.controls.append(
     zoomControls(
       ctx,
       () => zoom,
       (v) => {
-        zoom = v
+        zoom = ctx.p.memo.zoom = v
         ctx.host.style.zoom = String(v)
       }
     )

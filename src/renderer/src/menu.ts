@@ -1,6 +1,7 @@
 import { h } from './dom'
 
-export type MenuItem = { label: string; icon?: string; key?: string; danger?: boolean; disabled?: boolean; run: () => void } | 'sep'
+/** detail：标签后面的灰色说明（例如文件所在的目录）；title：悬停提示 */
+export type MenuItem = { label: string; detail?: string; title?: string; icon?: string; key?: string; danger?: boolean; disabled?: boolean; run: () => void } | 'sep'
 
 let current: HTMLElement | null = null
 let onCurrentClose: (() => void) | null = null
@@ -52,13 +53,14 @@ export function showMenu(x: number, y: number, items: MenuItem[], opts: MenuOpti
         {
           class: 'ctx-item' + (it.danger ? ' danger' : ''),
           role: 'menuitem',
+          title: it.title,
           disabled: it.disabled,
           onClick: () => {
             closeMenu()
             it.run()
           }
         },
-        h('span', { class: 'grow ctx-label' }, it.label, it.icon ? h('span', { class: 'ic', html: it.icon }) : null),
+        h('span', { class: 'grow ctx-label' }, it.label, it.icon ? h('span', { class: 'ic', html: it.icon }) : null, it.detail ? h('span', { class: 'ctx-detail' }, it.detail) : null),
         it.key ? h('kbd', {}, it.key) : null
       )
       if (!it.disabled) buttons.push(b)

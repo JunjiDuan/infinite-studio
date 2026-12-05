@@ -318,7 +318,7 @@ function createGroup(index: number, size = 1): Group {
   const tabsEl = h('div', { class: 'tabs', role: 'tablist', 'aria-label': t('打开的标签') })
   const actionsEl = h('div', { class: 'group-actions' })
   const host = h('div', { class: 'editor-host', style: { visibility: 'hidden' } })
-  const viewHost = h('div', { class: 'view-host', hidden: true })
+  const viewHost = h('div', { class: 'view-host off' })
   const dropEl = h('div', { class: 'drop-zone', hidden: true })
   const el = h(
     'section',
@@ -558,7 +558,7 @@ function show(g: Group, it: Item | null, focus = true): void {
   if (prev?.type === 'file' && prev !== it) prev.view = g.editor.saveViewState()
   g.active = it
   if (it?.type === 'file') {
-    g.viewHost.hidden = true
+    g.viewHost.classList.add('off')
     g.host.style.visibility = 'visible'
     if (g.editor.getModel() !== it.doc.model) g.editor.setModel(it.doc.model)
     if (it.view) g.editor.restoreViewState(it.view)
@@ -569,20 +569,79 @@ function show(g: Group, it: Item | null, focus = true): void {
   } else if (it?.type === 'view') {
     g.editor.setModel(null)
     g.host.style.visibility = 'hidden'
-    g.viewHost.hidden = false
-    if (it.spec.el.parentElement !== g.viewHost) g.viewHost.replaceChildren(it.spec.el)
-    it.spec.onShow?.()
+    g.viewHost.classList.remove('off')
+    placeView(g.viewHost, it.spec.el)
   } else {
     g.editor.setModel(null)
     g.host.style.visibility = 'hidden'
-    g.viewHost.hidden = true
-    g.viewHost.replaceChildren()
+    g.viewHost.classList.add('off')
   }
+  syncViews(g)
+  if (it?.type === 'view') it.spec.onShow?.()
   if (focus) focusGroup(g)
   if (g === activeGroup) updateTitle()
   if (it && it !== prev) revealContent(g, it)
   emit('tabs')
   emit('cursor')
+}
+
+/**
+ * 组里所有视图标签的元素都留在 viewHost 里，不活动的只是看不见。
+ * 不能从 DOM 里拿掉：iframe（插件编辑器）一拿掉再放回去就会整个重新加载（未保存的修改也没了），
+ * 其余视图的滚动位置也会丢，切回来就回到开头了。
+ */
+function syncViews(g: Group): void {
+  const mine = new Set<Element>()
+  for (const x of g.items) if (x.type === 'view') mine.add(x.spec.el)
+  const active = g.active?.type === 'view' ? g.active.spec.el : null
+  for (const el of g.viewHost.children) el.classList.toggle('view-inactive', el !== active || !mine.has(el))
+  schedulePrune()
+}
+
+/**
+ * 移除已经关闭的视图的元素。放到微任务里做：拆分 / 拖到别的组时，标签先从原来的组拿掉、
+ * 随后才放进新组，中间这一刻它不属于任何组，立刻移除的话 iframe 就断开、重新加载了
+ */
+let pruneQueued = false
+function schedulePrune(): void {
+  if (pruneQueued) return
+  pruneQueued = true
+  queueMicrotask(() => {
+    pruneQueued = false
+    const keep = new Set<Element>()
+    for (const g of groups) for (const x of g.items) if (x.type === 'view') keep.add(x.spec.el)
+    for (const g of groups) for (const el of [...g.viewHost.children]) if (!keep.has(el)) el.remove()
+  })
+}
+
+/**
+ * 把视图元素放进（另一组的）viewHost。用 moveBefore 原子移动：元素全程不离开文档，
+ * iframe 不会重新加载；滚动位置另外记下来再恢复（布局重建后浏览器不一定保留）
+ */
+function placeView(host: HTMLElement, el: HTMLElement): void {
+  if (el.parentElement === host) return
+  const scrolls: [Element, number, number][] = []
+  if (el.isConnected) for (const n of [el, ...el.querySelectorAll('*')]) if (n.scrollTop || n.scrollLeft) scrolls.push([n, n.scrollTop, n.scrollLeft])
+  let moved = false
+  if (el.isConnected && host.isConnected && typeof host.moveBefore === 'function') {
+    try {
+      host.moveBefore(el, null)
+      moved = true
+    } catch (e) {
+      console.warn('moveBefore 失败，改为普通移动', e)
+    }
+  }
+  if (!moved) host.append(el)
+  if (!scrolls.length) return
+  const restore = (): void => {
+    for (const [n, top, left] of scrolls) {
+      n.scrollTop = top
+      n.scrollLeft = left
+    }
+  }
+  restore()
+  // 新拆出的组还在展开动画里，宽度变了内容会重排，下一帧再恢复一次
+  requestAnimationFrame(restore)
 }
 
 /** 切换标签时内容区的过渡：新内容从下方 6px 淡入 */
@@ -610,12 +669,24 @@ function insertItem(g: Group, it: Item, index?: number): void {
   g.items.splice(Math.max(0, Math.min(i, g.items.length)), 0, it)
 }
 
+const openedListeners: ((path: string) => void)[] = []
+/** 用户在前台打开了一个文件（文本编辑器或文档预览 / 插件视图），“打开最近的文件”用 */
+export function onFileOpened(fn: (path: string) => void): void {
+  openedListeners.push(fn)
+}
+function fireOpened(path: string): void {
+  for (const fn of openedListeners) fn(path)
+}
+
 export async function openFile(rawPath: string, o: OpenOptions = {}): Promise<Tab | null> {
   const path = normPath(rawPath)
   const activate = o.activate !== false
   const g = activeGroup
   let doc = findTab(path)
-  if (!doc && activate && !o.raw && previewer(path, false)) return null
+  if (!doc && activate && !o.raw && previewer(path, false)) {
+    fireOpened(path)
+    return null
+  }
   if (!doc) {
     const uri = monaco.Uri.file(path)
     // 模型可能已被语言服务预先创建（比如“查看定义”时），直接复用
@@ -630,7 +701,10 @@ export async function openFile(rawPath: string, o: OpenOptions = {}): Promise<Ta
     }
     if (!model) {
       if (!r.ok) {
-        if (r.reason === 'binary' && activate && previewer(path, true)) return null
+        if (r.reason === 'binary' && activate && previewer(path, true)) {
+          fireOpened(path)
+          return null
+        }
         toast(
           r.reason === 'binary' ? t('这是二进制文件，暂不支持打开') : r.reason === 'too-large' ? t('文件超过 5 MB，暂不支持打开') : r.reason === 'missing' ? t('文件不存在') : t('无法读取文件')
         )
@@ -663,6 +737,7 @@ export async function openFile(rawPath: string, o: OpenOptions = {}): Promise<Ta
   }
   show(g, it)
   revealAt(o)
+  fireOpened(path)
   return doc
 }
 
@@ -742,6 +817,7 @@ function detach(g: Group, it: Item, opts: { keepGroup?: boolean; focus?: boolean
     if (it.type === 'file') it.view = g.editor.saveViewState()
     show(g, g.items[i] ?? g.items[i - 1] ?? null, opts.focus ?? g === activeGroup)
   } else {
+    syncViews(g)
     emit('tabs')
   }
   if (it.type === 'file' && refs(it.doc) === 0) dropDoc(it.doc)
@@ -1931,7 +2007,19 @@ export async function reloadFromDisk(path: string): Promise<void> {
     toast(t('“{0}” 在磁盘上被修改了，保存会覆盖它', basename(tab.path)))
     return
   }
-  tab.model.pushEditOperations([], [{ range: tab.model.getFullModelRange(), text: r.content }], () => null)
+  // 只替换首尾相同部分之间的那一段：整篇替换会把光标挤到末尾、滚动位置跳走
+  let a = 0
+  const max = Math.min(current.length, r.content.length)
+  while (a < max && current.charCodeAt(a) === r.content.charCodeAt(a)) a++
+  let b = 0
+  while (b < max - a && current.charCodeAt(current.length - 1 - b) === r.content.charCodeAt(r.content.length - 1 - b)) b++
+  // 不把一个 CRLF 拆成两半
+  if (a > 0 && current[a - 1] === '\r') a--
+  if (b > 0 && current[current.length - b] === '\n' && current[current.length - b - 1] === '\r') b--
+  const start = tab.model.getPositionAt(a)
+  const end = tab.model.getPositionAt(current.length - b)
+  const range = new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column)
+  tab.model.pushEditOperations([], [{ range, text: r.content.slice(a, r.content.length - b) }], () => null)
   tab.savedVersion = tab.model.getAlternativeVersionId()
   tab.enc = enc
   tab.lossy = !!r.lossy

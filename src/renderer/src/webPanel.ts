@@ -209,7 +209,8 @@ class WebPanel {
 
   /** 占位元素在屏幕上的位置；不在显示时为 null */
   rect(): DOMRect | null {
-    if (!this.host.isConnected || !this.host.offsetParent) return null
+    // 切走的视图标签还在 DOM 里，只是 visibility: hidden
+    if (!this.host.checkVisibility({ visibilityProperty: true })) return null
     const r = this.host.getBoundingClientRect()
     return r.width >= 2 && r.height >= 2 ? r : null
   }

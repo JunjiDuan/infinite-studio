@@ -1080,6 +1080,14 @@ body.resizing-v * {
 .ctx-label .ic {
   color: var(--muted);
 }
+.ctx-detail {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.9em;
+}
 .ctx-item kbd {
   border: 0;
   padding: 0;
@@ -1256,6 +1264,16 @@ body.resizing-v * {
 body.dragging-tab .editor-host,
 body.dragging-tab .view-host {
   pointer-events: none;
+}
+/* 视图标签切走时只隐藏、不移出 DOM（保住 iframe 和滚动位置）；不用 display: none，否则滚动位置同样会丢 */
+.view-host.off,
+.view-host > .view-inactive {
+  visibility: hidden;
+  pointer-events: none;
+}
+.view-host > .view-inactive {
+  position: absolute;
+  inset: 0;
 }
 .tab-icon {
   display: flex;

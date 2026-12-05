@@ -27,12 +27,14 @@ import {
   cycleTab,
   findTab,
   isUnder,
+  samePath,
   focusNextGroup,
   followRenames,
   getEditor,
   hasItems,
   initEditor,
   moveActiveTab,
+  onFileOpened,
   onSavedAs,
   openFile,
   problemCount,
@@ -62,7 +64,7 @@ import { initNextEdit } from './ai/nextEdit'
 import { initTerminalFix } from './ai/terminalFix'
 import { askDebugAi, initDebugAi } from './ai/debugAi'
 import { reviewChanges } from './ai/gitAi'
-import { type SideView, emit, isFocus, isRailVisible, isSidebarVisible, loadSettings, on, persist, setSpace, state } from './store'
+import { MAX_RECENT_FILES, type SideView, emit, isFocus, isRailVisible, isSidebarVisible, loadSettings, on, persist, setSpace, state } from './store'
 import { THEMES, applyCssVars } from './theme'
 import { createThemePicker } from './themePicker'
 import { collapse, installRipples, viewTransition } from './motion'
@@ -102,8 +104,10 @@ const MENUS: MenuDef[] = [
       { label: t('新建项目'), run: newProject },
       { label: t('打开新窗口'), key: 'Ctrl Shift N', run: () => window.api.win.newWindow() },
       'sep',
+      { label: t('打开文件'), run: () => void pickFiles() },
       { label: t('打开文件夹'), key: 'Ctrl O', run: () => void pickFolder() },
       { label: t('关闭文件夹'), disabled: !state.root, run: closeFolder },
+      { label: t('打开最近的文件') + '  ›', disabled: !state.settings.recentFiles?.length, run: () => setTimeout(showRecentFiles) },
       'sep',
       { label: t('保存'), key: 'Ctrl S', disabled: !canSave(), run: () => void saveActive() },
       { label: t('另存为…'), key: 'Ctrl Shift S', disabled: !canSaveAs(), run: () => void saveActiveAs() },
@@ -199,6 +203,7 @@ function createMenubar(): HTMLElement {
     // 被收进“更多”的菜单：从“更多”按钮下方展开
     const btn = btns.get(id)!.hidden ? moreBtn : btns.get(id)!
     const r = btn.getBoundingClientRect()
+    menuAnchor = { x: r.left, y: r.bottom + 4 }
     openId = id
     btn.classList.add('on')
     showMenu(r.left, r.bottom + 4, def.items(), {
@@ -658,6 +663,67 @@ async function openCreatedProject(r: { path: string; open?: string; post?: strin
   if (r.post) void newTerminal(r.path, { title: t('安装依赖'), run: r.post })
 }
 
+/* ---------------- 打开文件 / 最近打开的文件 ---------------- */
+
+/** 上次展开的菜单栏菜单的位置：“打开最近的文件”在同一位置展开文件列表 */
+let menuAnchor: { x: number; y: number } | null = null
+
+async function pickFiles(): Promise<void> {
+  const files = await window.api.fs.openFileDialog(state.root ?? undefined)
+  for (const f of files) await openFile(f)
+}
+
+function rememberFile(path: string): void {
+  const list = state.settings.recentFiles ?? []
+  if (list[0] && samePath(list[0], path)) return
+  state.settings.recentFiles = [path, ...list.filter((p) => !samePath(p, path))].slice(0, MAX_RECENT_FILES)
+  persist()
+}
+
+function forgetFile(path: string): void {
+  state.settings.recentFiles = (state.settings.recentFiles ?? []).filter((p) => !samePath(p, path))
+  persist()
+}
+
+onFileOpened(rememberFile)
+
+async function openRecentFile(path: string): Promise<void> {
+  const st = await window.api.market.stat(path)
+  if (st?.type !== 'file') {
+    toast(t('文件不存在'))
+    forgetFile(path)
+    return
+  }
+  await openFile(path)
+}
+
+/** 文件所在目录：在打开的文件夹里显示相对路径，否则显示完整路径 */
+function recentDetail(path: string): string {
+  const dir = path.replace(/[\\/][^\\/]*$/, '')
+  if (state.root && isUnder(dir, state.root)) {
+    const rel = dir.slice(state.root.length).replace(/^[\\/]/, '')
+    return rel ? basename(state.root) + '/' + rel.replace(/\\/g, '/') : basename(state.root)
+  }
+  return dir
+}
+
+function showRecentFiles(): void {
+  const list = state.settings.recentFiles ?? []
+  if (!list.length) return toast(t('没有最近打开的文件'))
+  const at = menuAnchor ?? { x: window.innerWidth / 2 - 160, y: 80 }
+  showMenu(at.x, at.y, [
+    ...list.map((p): MenuItem => ({ label: basename(p), detail: recentDetail(p), title: p, run: () => void openRecentFile(p) })),
+    'sep',
+    {
+      label: t('清除最近打开的文件'),
+      run: () => {
+        state.settings.recentFiles = []
+        persist()
+      }
+    }
+  ])
+}
+
 async function pickFolder(): Promise<void> {
   const p = await window.api.fs.openFolderDialog()
   if (p) await openFolder(p)
@@ -797,7 +863,20 @@ window.addEventListener('beforeunload', (e) => {
 /* ---------------- 命令 ---------------- */
 
 registerCommands(() => [
+  { id: 'file.open', title: t('打开文件'), run: pickFiles },
   { id: 'folder.open', title: t('打开文件夹'), key: 'Ctrl O', run: pickFolder },
+  ...(state.settings.recentFiles?.length
+    ? [
+        {
+          id: 'file.openRecent',
+          title: t('打开最近的文件'),
+          run: () => {
+            menuAnchor = null
+            setTimeout(showRecentFiles)
+          }
+        }
+      ]
+    : []),
   { id: 'window.new', title: t('打开新窗口'), key: 'Ctrl Shift N', run: () => window.api.win.newWindow() },
   { id: 'project.new', title: t('新建项目'), run: newProject },
   ...(state.root ? [{ id: 'folder.close', title: t('关闭文件夹'), run: closeFolder }] : []),

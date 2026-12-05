@@ -313,7 +313,7 @@ export function marketCommands(): Command[] {
   }
   // 正在显示的插件编辑器注册的命令
   for (const ed of editors) {
-    if (!ed.commands.size || !ed.spec.el.isConnected || !ed.spec.el.offsetParent) continue
+    if (!ed.commands.size || !ed.spec.el.checkVisibility({ visibilityProperty: true })) continue
     for (const [id, title] of ed.commands) {
       out.push({ id: `market.${ed.manifest.id}.cmd.${id}`, title: `${ed.manifest.name}：${title}`, run: () => post(ed, { type: 'command', id }) })
     }
@@ -1173,7 +1173,7 @@ async function editorForTool(m: PluginManifest, file: unknown, mayCreate: boolea
   } else {
     // 没给文件：正在显示的那个，否则最近看过的那个
     const mine = [...editors].filter((e) => e.manifest.id === m.id)
-    const visible = mine.filter((e) => e.spec.el.isConnected && e.spec.el.offsetParent)
+    const visible = mine.filter((e) => e.spec.el.checkVisibility({ visibilityProperty: true }))
     const pick = (visible.length ? visible : mine).sort((a, b) => b.shownAt - a.shownAt)[0]
     if (!pick) throw new Error(`No ${m.editor!.extensions.join(' ')} file is open in the IDE. Pass the \`file\` parameter.`)
     path = pick.path
