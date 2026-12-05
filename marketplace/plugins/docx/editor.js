@@ -43,6 +43,13 @@
   /* ---------------- 载入与渲染 ---------------- */
 
   async function load(content, info) {
+    // 同一个文件在磁盘上变了重新加载：保留滚动位置和光标，不回到开头
+    var newPath = (info && info.path) || ''
+    var same = !!newPath && newPath === S.path && !!S.doc
+    var keepTop = same ? $('wrap').scrollTop : 0
+    var keepLeft = same ? $('wrap').scrollLeft : 0
+    var keepPos = same ? savePos() : null
+    S.path = newPath
     S.fileName = (info && info.fileName) || ''
     var buf = content
     var fresh = false
@@ -78,7 +85,10 @@
       studio.save()
     } else studio.setDirty(false)
     var first = paras()[0]
-    if (first) setPos({ pi: 0, off: 0 }, true)
+    if (keepPos) setPos(keepPos, true)
+    else if (first) setPos({ pi: 0, off: 0 }, true)
+    $('wrap').scrollTop = keepTop
+    $('wrap').scrollLeft = keepLeft
   }
 
   function showError(msg) {

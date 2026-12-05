@@ -4,7 +4,7 @@
     {
       "id": "docx",
       "name": "Word 文档",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "publisher": "Infinite Studio",
       "description": "在 IDE 里打开和编辑 Word（.docx）：按原样式显示（样式、编号列表、表格、图片、页眉页脚），直接打字修改，设置字体、字号、颜色、突出显示、对齐、行距、标题样式、项目符号和编号，插入表格（增删行列）、图片（可拖动缩放）、超链接、分页符，查找替换，导航窗格。保存时只改动修改过的部分，批注、修订、域、脚注等原样保留，保存的文件可以直接用 Word、WPS 打开。IDE 里的 AI 助手可以读取文档、用 Markdown 插入内容、查找替换、改段落格式、编辑表格、插入图片。",
       "category": "productivity",
@@ -12,11 +12,11 @@
       "minStudio": "0.1.0",
       "minApi": 2,
       "urls": [
-        "https://cdn.jsdelivr.net/gh/JunjiDuan/infinite-studio@main/marketplace/packages/docx-1.0.0.zip",
-        "https://raw.githubusercontent.com/JunjiDuan/infinite-studio/main/marketplace/packages/docx-1.0.0.zip"
+        "https://cdn.jsdelivr.net/gh/JunjiDuan/infinite-studio@main/marketplace/packages/docx-1.0.1.zip",
+        "https://raw.githubusercontent.com/JunjiDuan/infinite-studio/main/marketplace/packages/docx-1.0.1.zip"
       ],
-      "sha256": "d7df9db86f4db79ae41d025df1a931bead8f697918ad5d382e1812f4c10d27ac",
-      "size": 92732
+      "sha256": "2383f1f8fec71563b66e0f80ef4fcf17624a2fb86330f17fc478cd558c54219d",
+      "size": 92902
     },
     {
       "id": "html-preview",
@@ -218,7 +218,7 @@
     {
       "id": "pdf",
       "name": "PDF 编辑器",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "publisher": "Infinite Studio",
       "description": "在 IDE 里打开和编辑 PDF：添加文字、修改原有文字、高亮、白色遮盖、矩形 / 椭圆 / 直线 / 箭头、手绘签名、插入图片，填写表单；页面旋转、删除、复制、拖动排序，插入空白页或合并其他 PDF，导出选中页；修改文档属性。添加的内容保存后再次打开仍可编辑，保存的文件可以直接用任何 PDF 阅读器打开。IDE 里的 AI 助手可以读取文字、批注、改字、填表和整理页面。",
       "category": "productivity",
@@ -229,11 +229,11 @@
       ],
       "minApi": 2,
       "urls": [
-        "https://cdn.jsdelivr.net/gh/JunjiDuan/infinite-studio@main/marketplace/packages/pdf-1.1.0.zip",
-        "https://raw.githubusercontent.com/JunjiDuan/infinite-studio/main/marketplace/packages/pdf-1.1.0.zip"
+        "https://cdn.jsdelivr.net/gh/JunjiDuan/infinite-studio@main/marketplace/packages/pdf-1.1.1.zip",
+        "https://raw.githubusercontent.com/JunjiDuan/infinite-studio/main/marketplace/packages/pdf-1.1.1.zip"
       ],
-      "sha256": "4593459a0c5c2ae19e0eede19b5a65cd13b3defc61be485fe69c5bb7c244323b",
-      "size": 2849877
+      "sha256": "c040b32efe8200cf44780ff792f05d06d12bfbc896317d7cfb608590789dc2e5",
+      "size": 2850034
     },
     {
       "id": "pptx",
@@ -273,5 +273,5 @@
       "size": 4941
     }
   ],
-  "updated": "2026-11-24T09:09:41.437Z"
+  "updated": "2026-12-05T16:26:35.971Z"
 }

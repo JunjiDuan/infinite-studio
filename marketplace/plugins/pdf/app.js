@@ -17,6 +17,7 @@
 
   var S = {
     file: 'document.pdf',
+    path: '',
     base: null,
     sources: {}, // 插入的 PDF：id → bytes
     docs: {}, // pdf.js 文档：'base' / id → PDFDocumentProxy
@@ -483,6 +484,13 @@
   /* ---------------- 打开 ---------------- */
 
   async function open(bytes, info) {
+    // 同一个文件在磁盘上变了重新加载：留在原来看的页和位置，不回到开头
+    var newPath = (info && info.path) || ''
+    var same = !!newPath && newPath === S.path && S.pages.length > 0
+    var keepTop = same ? $('view').scrollTop : 0
+    var keepLeft = same ? $('view').scrollLeft : 0
+    var keepCur = same ? S.cur : 0
+    S.path = newPath
     S.loading = true
     busy(t('正在打开…', 'Opening…'))
     $('error').hidden = true
@@ -535,8 +543,10 @@
       } else studio.setDirty(false)
       busy(false)
       S.loading = false
+      S.cur = Math.max(0, Math.min(keepCur, S.pages.length - 1))
       layout()
-      $('view').scrollTop = 0
+      $('view').scrollTop = keepTop
+      $('view').scrollLeft = keepLeft
     } catch (e) {
       if (gen !== openGen) return
       busy(false)
