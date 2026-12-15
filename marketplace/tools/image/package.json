@@ -1,0 +1,26 @@
+{
+  "name": "image-plugin-vendor",
+  "private": true,
+  "description": "Builds marketplace/plugins/image/vendor from npm packages (node build.mjs)",
+  "type": "module",
+  "devDependencies": {
+    "@imagemagick/magick-wasm": "^0.0.47",
+    "@jsquash/jpeg": "^1.6.0",
+    "@jsquash/oxipng": "^2.3.0",
+    "@tesseract.js-data/chi_sim": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "ag-psd": "^34.2.6",
+    "blurhash": "^2.0.5",
+    "esbuild": "^0.28.2",
+    "exifr": "^7.1.3",
+    "gifenc": "^1.0.3",
+    "imagetracerjs": "^1.2.6",
+    "onnxruntime-web": "^1.31.1",
+    "piexifjs": "^1.0.6",
+    "svgo": "^4.1.0",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0",
+    "upng-js": "^2.1.0",
+    "zxing-wasm": "^3.1.9"
+  }
+}

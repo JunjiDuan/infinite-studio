@@ -40,6 +40,27 @@
       "size": 41383
     },
     {
+      "id": "image",
+      "name": "图片处理",
+      "version": "1.0.0",
+      "publisher": "Infinite Studio",
+      "description": "在 IDE 里查看和编辑图片，支持 110 多种格式：PNG、JPEG、WebP、AVIF、HEIC、JPEG XL、GIF / APNG 动图、SVG、TIFF、PSD、ICO / ICNS、RAW（佳能、尼康、索尼、富士等）、EXR、HDR、DDS、KTX、DICOM、FITS 等。调色（曲线、色阶、HSL、LUT、预设）、图层与蒙版、选区、裁剪旋转、画笔、标注与打码、滤镜、水印；本地 AI 抠图、去除杂物、超分辨率放大、文字识别、人脸打码、二维码识别与生成；带压缩预览的格式转换、批量处理、EXIF 查看与隐私清除；生成图标套件、雪碧图、切图、响应式图片、调色板等开发者工具。IDE 里的 AI 助手也可以调用这些功能。",
+      "category": "productivity",
+      "homepage": "https://github.com/JunjiDuan/infinite-studio/tree/main/marketplace/plugins/image",
+      "minStudio": "0.1.0",
+      "permissions": [
+        "workspace-write",
+        "network"
+      ],
+      "minApi": 5,
+      "urls": [
+        "https://cdn.jsdelivr.net/gh/JunjiDuan/infinite-studio@main/marketplace/packages/image-1.0.0.zip",
+        "https://raw.githubusercontent.com/JunjiDuan/infinite-studio/main/marketplace/packages/image-1.0.0.zip"
+      ],
+      "sha256": "69699dc156106cfd87978600d2d256c2e57dc5907cbe14965ac05671200d79ce",
+      "size": 26375358
+    },
+    {
       "id": "lang-ar",
       "name": "العربية",
       "version": "1.0.1",
@@ -273,5 +294,5 @@
       "size": 4941
     }
   ],
-  "updated": "2026-12-05T16:26:35.971Z"
+  "updated": "2026-12-15T09:17:23.668Z"
 }

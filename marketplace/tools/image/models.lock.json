@@ -1,0 +1,5 @@
+{
+  "models/u2netp.onnx": "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8",
+  "models/ultraface-320.onnx": "34cd7e60aeff28744c657de7a3dc64e872d506741de66987f3426f2b79f88017",
+  "models/swin2sr-x2.onnx": "ba07a9e1d1759817ba74d40f605caaff08b44e566ae5ae9653e17b7e1eff28bf"
+}

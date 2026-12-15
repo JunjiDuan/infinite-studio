@@ -1,0 +1,1290 @@
+{
+  "id": "image",
+  "name": "图片处理",
+  "version": "1.0.0",
+  "publisher": "Infinite Studio",
+  "description": "在 IDE 里查看和编辑图片，支持 110 多种格式：PNG、JPEG、WebP、AVIF、HEIC、JPEG XL、GIF / APNG 动图、SVG、TIFF、PSD、ICO / ICNS、RAW（佳能、尼康、索尼、富士等）、EXR、HDR、DDS、KTX、DICOM、FITS 等。调色（曲线、色阶、HSL、LUT、预设）、图层与蒙版、选区、裁剪旋转、画笔、标注与打码、滤镜、水印；本地 AI 抠图、去除杂物、超分辨率放大、文字识别、人脸打码、二维码识别与生成；带压缩预览的格式转换、批量处理、EXIF 查看与隐私清除；生成图标套件、雪碧图、切图、响应式图片、调色板等开发者工具。IDE 里的 AI 助手也可以调用这些功能。",
+  "category": "productivity",
+  "homepage": "https://github.com/JunjiDuan/infinite-studio/tree/main/marketplace/plugins/image",
+  "minStudio": "0.1.0",
+  "minApi": 5,
+  "icon": "icon.svg",
+  "permissions": [
+    "workspace-write",
+    "network"
+  ],
+  "editor": {
+    "entry": "index.html",
+    "extensions": [
+      ".png",
+      ".apng",
+      ".jpg",
+      ".jpeg",
+      ".jfif",
+      ".jpe",
+      ".pjpeg",
+      ".pjp",
+      ".gif",
+      ".webp",
+      ".avif",
+      ".bmp",
+      ".dib",
+      ".ico",
+      ".cur",
+      ".icns",
+      ".svg",
+      ".svgz",
+      ".heic",
+      ".heif",
+      ".hif",
+      ".jxl",
+      ".jp2",
+      ".j2k",
+      ".j2c",
+      ".jpc",
+      ".jpf",
+      ".jpx",
+      ".jpm",
+      ".tif",
+      ".tiff",
+      ".psd",
+      ".psb",
+      ".tga",
+      ".icb",
+      ".vda",
+      ".vst",
+      ".exr",
+      ".hdr",
+      ".dpx",
+      ".cin",
+      ".xcf",
+      ".miff",
+      ".3fr",
+      ".arw",
+      ".cr2",
+      ".cr3",
+      ".crw",
+      ".dcr",
+      ".dng",
+      ".erf",
+      ".iiq",
+      ".k25",
+      ".kdc",
+      ".mef",
+      ".mos",
+      ".mrw",
+      ".nef",
+      ".nrw",
+      ".orf",
+      ".pef",
+      ".raf",
+      ".raw",
+      ".rw2",
+      ".rwl",
+      ".sr2",
+      ".srf",
+      ".srw",
+      ".x3f",
+      ".qoi",
+      ".pcx",
+      ".pnm",
+      ".pbm",
+      ".pgm",
+      ".ppm",
+      ".pam",
+      ".pfm",
+      ".xbm",
+      ".xpm",
+      ".sgi",
+      ".bw",
+      ".rgba",
+      ".ras",
+      ".sun",
+      ".wbmp",
+      ".pict",
+      ".pct",
+      ".mng",
+      ".jng",
+      ".viff",
+      ".xv",
+      ".farbfeld",
+      ".six",
+      ".sixel",
+      ".otb",
+      ".mtv",
+      ".cals",
+      ".pcd",
+      ".rla",
+      ".sct",
+      ".wpg",
+      ".ase",
+      ".aseprite",
+      ".vips",
+      ".dds",
+      ".ktx",
+      ".ktx2",
+      ".fits",
+      ".fts",
+      ".fit",
+      ".dcm",
+      ".dicom",
+      ".isimg"
+    ],
+    "binary": true
+  },
+  "newFile": {
+    "label": "图片",
+    "extension": ".png",
+    "template": ""
+  },
+  "agentTools": [
+    {
+      "name": "getInfo",
+      "readOnly": true,
+      "description": "Size, format, frames / pages, layers (ids, kinds, opacity, blend), annotations with their ids and boxes, the selection, guides and the main EXIF fields / GPS. All image tools use pixel coordinates with the origin at the top-left; layer ids come from here."
+    },
+    {
+      "name": "render",
+      "readOnly": true,
+      "description": "Look at the image (all layers merged), one layer, one frame, or a region, as a picture.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "string",
+            "description": "Layer id or name: render only this layer."
+          },
+          "frame": {
+            "type": "integer",
+            "description": "Frame / page number from 1."
+          },
+          "region": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "description": "Crop to this area (pixels)."
+          },
+          "maxSize": {
+            "type": "integer",
+            "description": "Longest side of the returned picture, 64–2048. Default 1024."
+          }
+        }
+      }
+    },
+    {
+      "name": "adjust",
+      "description": "Color and tone adjustments on the current layer (only inside the selection, if there is one). Sliders are -100..100 unless noted: exposure, brightness, contrast, highlights, shadows, whites, blacks, temperature, tint, vibrance, saturation, hue (-180..180), sharpen (0..100), clarity, denoise (0..100), blur (0..50), vignette, grain (0..100), fade (0..100). Or preset (vivid, bw, bwhigh, warm, cool, film, fade, matte, cinema, vintage, pop, dramatic, soft, hdr, noir, sunset) or auto: true for automatic levels / white balance. mono, sepia, invert, threshold (0..255), posterize (2..32). curve: [[in, out], …] points 0..255. asLayer: true keeps it as an editable adjustment layer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exposure": {
+            "type": "number"
+          },
+          "brightness": {
+            "type": "number"
+          },
+          "contrast": {
+            "type": "number"
+          },
+          "highlights": {
+            "type": "number"
+          },
+          "shadows": {
+            "type": "number"
+          },
+          "whites": {
+            "type": "number"
+          },
+          "blacks": {
+            "type": "number"
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "tint": {
+            "type": "number"
+          },
+          "vibrance": {
+            "type": "number"
+          },
+          "saturation": {
+            "type": "number"
+          },
+          "hue": {
+            "type": "number"
+          },
+          "sharpen": {
+            "type": "number"
+          },
+          "clarity": {
+            "type": "number"
+          },
+          "denoise": {
+            "type": "number"
+          },
+          "blur": {
+            "type": "number"
+          },
+          "vignette": {
+            "type": "number"
+          },
+          "grain": {
+            "type": "number"
+          },
+          "fade": {
+            "type": "number"
+          },
+          "threshold": {
+            "type": "number"
+          },
+          "posterize": {
+            "type": "number"
+          },
+          "preset": {
+            "type": "string"
+          },
+          "auto": {
+            "type": "boolean"
+          },
+          "mono": {
+            "type": "boolean"
+          },
+          "sepia": {
+            "type": "boolean"
+          },
+          "invert": {
+            "type": "boolean"
+          },
+          "curve": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "asLayer": {
+            "type": "boolean"
+          },
+          "layer": {
+            "type": "string",
+            "description": "Layer id; default the current layer."
+          }
+        }
+      }
+    },
+    {
+      "name": "filter",
+      "description": "Apply a filter to the current layer (only inside the selection, if any). blur {radius}, motionBlur {angle, distance}, radialBlur {amount 1–100, x, y center}, sharpen {amount %, radius, threshold}, denoise {amount 0–100}, despeckle, pixelate {size}, emboss, edges.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "blur",
+              "motionBlur",
+              "radialBlur",
+              "sharpen",
+              "denoise",
+              "despeckle",
+              "pixelate",
+              "emboss",
+              "edges"
+            ]
+          },
+          "radius": {
+            "type": "number"
+          },
+          "angle": {
+            "type": "number"
+          },
+          "distance": {
+            "type": "number"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "threshold": {
+            "type": "number"
+          },
+          "size": {
+            "type": "number"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "layer": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "transform",
+      "description": "Change the whole image. rotate {angle; 90/180/270 are lossless, others take canvas: expand | crop | keep and background}; flip {direction: horizontal | vertical}; resize {width and/or height, or scale (e.g. 0.5), method: lanczos | smooth | bilinear | pixel}; crop {x, y, width, height}; canvasSize {width, height, anchor 0–8 (0 top-left, 4 center), background #rrggbb or none for transparent}; trim (cut off transparent / uniform borders); straighten (auto-detect tilt).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "rotate",
+              "flip",
+              "resize",
+              "crop",
+              "canvasSize",
+              "trim",
+              "straighten"
+            ]
+          },
+          "angle": {
+            "type": "number"
+          },
+          "canvas": {
+            "type": "string",
+            "enum": [
+              "expand",
+              "crop",
+              "keep"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "horizontal",
+              "vertical"
+            ]
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "scale": {
+            "type": "number"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "lanczos",
+              "smooth",
+              "bilinear",
+              "pixel"
+            ]
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "anchor": {
+            "type": "integer"
+          },
+          "background": {
+            "type": "string"
+          },
+          "tolerance": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "annotate",
+      "description": "Add editable annotations (on an annotation layer, created if needed). Types: rect / ellipse {x, y, w, h, stroke, fill, lineWidth, radius, dash, shadow, opacity}; line / arrow {x1, y1, x2, y2, stroke, lineWidth, both (two heads), dash}; pen {points: [[x, y], …], stroke, lineWidth, highlighter}; text {x, y (top-left), text (\\n for new lines), size (px), font: sans | serif | mono | hand, color, bold, italic, background, outline (color or empty), outlineWidth, align}; marker {x, y (center), n (number or short text), size (radius), fill}. Colors are #rrggbb. stroke: null for no outline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "string",
+            "description": "Annotation layer id; default the current or a new one."
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "rect",
+                    "ellipse",
+                    "line",
+                    "arrow",
+                    "pen",
+                    "text",
+                    "marker"
+                  ]
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "w": {
+                  "type": "number"
+                },
+                "h": {
+                  "type": "number"
+                },
+                "x1": {
+                  "type": "number"
+                },
+                "y1": {
+                  "type": "number"
+                },
+                "x2": {
+                  "type": "number"
+                },
+                "y2": {
+                  "type": "number"
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "text": {
+                  "type": "string"
+                },
+                "n": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "size": {
+                  "type": "number"
+                },
+                "font": {
+                  "type": "string",
+                  "enum": [
+                    "sans",
+                    "serif",
+                    "mono",
+                    "hand"
+                  ]
+                },
+                "color": {
+                  "type": "string"
+                },
+                "stroke": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fill": {
+                  "type": "string"
+                },
+                "lineWidth": {
+                  "type": "number"
+                },
+                "radius": {
+                  "type": "number"
+                },
+                "opacity": {
+                  "type": "number"
+                },
+                "bold": {
+                  "type": "boolean"
+                },
+                "italic": {
+                  "type": "boolean"
+                },
+                "background": {
+                  "type": "string"
+                },
+                "outline": {
+                  "type": "string"
+                },
+                "outlineWidth": {
+                  "type": "number"
+                },
+                "align": {
+                  "type": "string",
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ]
+                },
+                "dash": {
+                  "type": "boolean"
+                },
+                "shadow": {
+                  "type": "boolean"
+                },
+                "both": {
+                  "type": "boolean"
+                },
+                "highlighter": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            }
+          }
+        },
+        "required": [
+          "objects"
+        ]
+      }
+    },
+    {
+      "name": "editAnnotation",
+      "description": "Change or delete an annotation by id (see getInfo): any field accepted by annotate, or delete: true.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "delete": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "redact",
+      "description": "Hide areas (license plates, names, faces…) on the current layer: mode mosaic | blur | solid, strength (cell size / blur radius), color for solid. rects can have ellipse: true.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "w": {
+                  "type": "number"
+                },
+                "h": {
+                  "type": "number"
+                },
+                "ellipse": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "w",
+                "h"
+              ]
+            }
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "mosaic",
+              "blur",
+              "solid"
+            ]
+          },
+          "strength": {
+            "type": "number"
+          },
+          "color": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rects"
+        ]
+      }
+    },
+    {
+      "name": "layers",
+      "description": "Work with layers. add {kind: raster | annotation, name}; addImage {path (image file relative to the workspace root), x, y, width, height}; select / duplicate / delete / mergeDown / flatten / rasterize / moveUp / moveDown {id}; set {id, name, opacity 0–1, blend (source-over, multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, hue, saturation, color, luminosity), visible, locked, x, y}; addMask (from the selection, or reveal-all) / invertMask / applyMask / deleteMask {id}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "addImage",
+              "select",
+              "duplicate",
+              "delete",
+              "mergeDown",
+              "flatten",
+              "rasterize",
+              "moveUp",
+              "moveDown",
+              "set",
+              "addMask",
+              "invertMask",
+              "applyMask",
+              "deleteMask"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "raster",
+              "annotation"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "opacity": {
+            "type": "number"
+          },
+          "blend": {
+            "type": "string"
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "select",
+      "description": "Set the selection that adjust / filter / redact / inpaint / ocr work inside. action: rect (default) with x, y, width, height, shape rect | ellipse, mode new | add | sub | int, feather; all; none.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "rect",
+              "all",
+              "none"
+            ]
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "shape": {
+            "type": "string",
+            "enum": [
+              "rect",
+              "ellipse"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "new",
+              "add",
+              "sub",
+              "int"
+            ]
+          },
+          "feather": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "name": "removeBackground",
+      "timeout": 300,
+      "description": "Remove the background with a local AI model. output: mask (layer mask, editable; default) | layer (cut-out on a new layer) | replace (erase the background) | select (selection of the subject). quality: fast (built in) | high (44 MB model, downloaded once).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "output": {
+            "type": "string",
+            "enum": [
+              "mask",
+              "layer",
+              "replace",
+              "select"
+            ]
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "high"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "upscale",
+      "timeout": 900,
+      "description": "Enlarge the image 2× or 4× with a local AI super-resolution model (slow for big images; 4× downloads a 19 MB model once).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scale": {
+            "type": "integer",
+            "enum": [
+              2,
+              4
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "inpaint",
+      "timeout": 300,
+      "description": "Remove objects (people, wires, watermarks, text) and fill the area from its surroundings. Give rects, or leave them out to fill the current selection.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "w": {
+                  "type": "number"
+                },
+                "h": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "w",
+                "h"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "ocr",
+      "readOnly": true,
+      "timeout": 300,
+      "description": "Recognize text in the image (local Tesseract). Returns the text and each line with its box.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "chi_sim+eng",
+              "eng",
+              "chi_sim"
+            ]
+          },
+          "region": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "description": "Only this area (pixels). Default: the selection, or the whole image."
+          }
+        }
+      }
+    },
+    {
+      "name": "readBarcodes",
+      "readOnly": true,
+      "description": "Read QR codes and barcodes (QR, DataMatrix, Aztec, PDF417, EAN, UPC, Code 128/39/93, ITF…) with their positions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "description": "Only this area (pixels). Default: the selection, or the whole image."
+          }
+        }
+      }
+    },
+    {
+      "name": "detectFaces",
+      "timeout": 120,
+      "description": "Find faces. redact: none (just return boxes; default) | mosaic | blur | solid | box (draw outlines).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redact": {
+            "type": "string",
+            "enum": [
+              "none",
+              "mosaic",
+              "blur",
+              "solid",
+              "box"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "generateBarcode",
+      "description": "Make a QR code or barcode. Without path it is inserted as a new layer (at x, y or centered); with path (.png or .svg relative to the workspace root) it is written as a file instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "QRCode",
+              "MicroQRCode",
+              "rMQRCode",
+              "DataMatrix",
+              "Aztec",
+              "PDF417",
+              "Code128",
+              "Code39",
+              "Code93",
+              "Codabar",
+              "EAN13",
+              "EAN8",
+              "UPCA",
+              "UPCE",
+              "ITF",
+              "DataBar"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "description": "Pixels."
+          },
+          "ecLevel": {
+            "type": "string",
+            "enum": [
+              "L",
+              "M",
+              "Q",
+              "H"
+            ]
+          },
+          "color": {
+            "type": "string"
+          },
+          "background": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "watermark",
+      "description": "Add a text watermark (as its own layer by default). position: br | bl | tr | tl | c | bc | tc | tile; size in px; opacity 0–1; angle in degrees.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "br",
+              "bl",
+              "tr",
+              "tl",
+              "c",
+              "bc",
+              "tc",
+              "tile"
+            ]
+          },
+          "size": {
+            "type": "number"
+          },
+          "color": {
+            "type": "string"
+          },
+          "opacity": {
+            "type": "number"
+          },
+          "angle": {
+            "type": "number"
+          },
+          "bold": {
+            "type": "boolean"
+          },
+          "outline": {
+            "type": "boolean"
+          },
+          "asLayer": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "export",
+      "timeout": 300,
+      "description": "Save a copy of the image to another file in the workspace; the format comes from the extension (png, jpg, webp, avif, jxl, gif, tiff, bmp, ico, icns, svg, psd, tga, qoi, exr, dds, isimg …). The current file is not changed. Options: quality 1–100, lossless, colors (PNG palette / GIF), optimize 0–6 (PNG), width / height / scale, metadata keep | privacy | strip (JPEG), sizes for ico / icns, svgMode embed | trace, allFrames.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Output path relative to the workspace root."
+          },
+          "quality": {
+            "type": "number"
+          },
+          "lossless": {
+            "type": "boolean"
+          },
+          "colors": {
+            "type": "integer"
+          },
+          "optimize": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "scale": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "privacy",
+              "strip"
+            ]
+          },
+          "sizes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "svgMode": {
+            "type": "string",
+            "enum": [
+              "embed",
+              "trace"
+            ]
+          },
+          "allFrames": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "batch",
+      "timeout": 900,
+      "description": "Process many image files (not the open one) and write the results to a workspace folder. Inputs: paths and/or folder (+ extensions, recursive). options: resize none | fit | width | height | exact | scale with w, h, scale (%), noEnlarge; adjust none | auto | <preset>; watermark (text), wmPosition; removeBg; format keep | png | jpeg | webp | avif | jxl | gif | tiff …; quality; meta keep | privacy | strip; rename pattern with {name} {n} {w} {h}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "folder": {
+            "type": "string"
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "recursive": {
+            "type": "boolean"
+          },
+          "output": {
+            "type": "string",
+            "description": "Output folder relative to the workspace root. Default output/."
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    {
+      "name": "generateIcons",
+      "timeout": 300,
+      "description": "Generate icon sets from the image into a workspace folder: favicon (ico + png + apple-touch + manifest), pwa, ios (AppIcon.appiconset), android (mipmaps), electron (ico + icns + png), windows.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sets": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "favicon",
+                "pwa",
+                "ios",
+                "android",
+                "electron",
+                "windows"
+              ]
+            }
+          },
+          "output": {
+            "type": "string"
+          },
+          "padding": {
+            "type": "number",
+            "description": "Percent."
+          },
+          "background": {
+            "type": "string"
+          },
+          "radius": {
+            "type": "number",
+            "description": "Corner radius, percent."
+          }
+        }
+      }
+    },
+    {
+      "name": "palette",
+      "readOnly": true,
+      "description": "Main colors of the image with their share, plus BlurHash and dominant / average color.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "metadata",
+      "description": "Without arguments: all EXIF / IPTC / XMP / GPS fields (read-only). To change what is saved: mode keep | privacy (remove GPS and device info) | strip (remove all), artist, copyright, description.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "privacy",
+              "strip"
+            ]
+          },
+          "artist": {
+            "type": "string"
+          },
+          "copyright": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "history",
+      "description": "Undo or redo the last edits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "undo",
+              "redo"
+            ]
+          },
+          "steps": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "frames",
+      "description": "Animated images / multi-page files: goto {frame from 1}; setDelay {delay ms, frame (default all)}.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "goto",
+              "setDelay"
+            ]
+          },
+          "frame": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "delay": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "screenshot",
+      "description": "Pass frame to show that frame / page first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  ]
+}
