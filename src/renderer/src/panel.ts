@@ -282,6 +282,11 @@ export async function newTerminal(cwd?: string, opts: { title?: string; run?: st
   }
   try {
     const r = await window.api.term.create({ cwd: cwd ?? state.root ?? undefined, cols: term.cols, rows: term.rows })
+    // 创建期间标签已被关掉：结束刚启动的 shell，不然它会一直留在后台
+    if (!sessions.includes(s)) {
+      window.api.term.kill(r.id)
+      return null
+    }
     s.id = r.id
     if (!opts.title) s.title = `${r.shell} ${counter}`
     renderTabs()
@@ -293,6 +298,7 @@ export async function newTerminal(cwd?: string, opts: { title?: string; run?: st
     window.api.term.resize(r.id, term.cols, term.rows)
     if (opts.run) window.api.term.write(r.id, opts.run + '\r')
   } catch (e) {
+    if (!sessions.includes(s)) return null
     term.write('\x1b[31m' + t('无法启动终端：{0}', String(e)) + '\x1b[0m\r\n')
     toast(t('无法启动终端'))
     return null

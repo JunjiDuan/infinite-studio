@@ -266,6 +266,18 @@ function safeRel(name: string): boolean {
 
 /* ---------------- 下载安装 ---------------- */
 
+/** 改名。Windows 上杀毒软件、索引服务会短暂占用刚写完的文件，被占用时等一会儿再试 */
+async function renameRetry(from: string, to: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fs.rename(from, to)
+    } catch (e) {
+      if (i >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
+      await new Promise((r) => setTimeout(r, 200 * (i + 1)))
+    }
+  }
+}
+
 async function download(urls: string[], size: number | undefined, onProgress: (got: number, total: number) => void): Promise<Buffer> {
   let lastErr: unknown = null
   for (const url of urls) {
@@ -331,9 +343,23 @@ async function install(id: string, send: (got: number, total: number) => void): 
         await fs.mkdir(path.dirname(dest), { recursive: true })
         await fs.writeFile(dest, f.data)
       }
-      await fs.rm(target, { recursive: true, force: true })
-      await fs.rename(staging, target)
+      // 旧版先挪开，新版就位后再删：中途失败（文件被占用等）就把旧版放回去，不会两版都没了
+      const old = path.join(root, `.old-${id}-${Date.now()}`)
+      const hadOld = await renameRetry(target, old).then(
+        () => true,
+        (e: NodeJS.ErrnoException) => {
+          if (e.code === 'ENOENT') return false
+          throw e
+        }
+      )
+      try {
+        await renameRetry(staging, target)
+      } catch (e) {
+        if (hadOld) await renameRetry(old, target)
+        throw e
+      }
       permCache.delete(manifest.id)
+      if (hadOld) await fs.rm(old, { recursive: true, force: true }).catch(() => undefined)
     } catch (e) {
       await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)
       throw e

@@ -1361,8 +1361,9 @@ button.st-item:hover {
 #app.welcome-mode .sidebar {
   display: none;
 }
-/* 没打开文件夹时也能管理插件 */
+/* 没打开文件夹时也能管理插件、看断点、看系统监视器 */
 #app.welcome-mode:not(.no-side) .sidebar[data-view='plugins'],
+#app.welcome-mode:not(.no-side) .sidebar[data-view='debug'],
 #app.welcome-mode:not(.no-side) .sidebar[data-view='monitor'] {
   display: flex;
 }

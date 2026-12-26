@@ -50,15 +50,14 @@ const EXT: Record<string, Kind> = {
   webm: 'video',
   ogv: 'video',
   mov: 'video',
-  // 识别得出、但没法在应用内渲染的常见格式：给出“用默认应用打开”
+  // 识别得出、但没法在应用内渲染的常见格式：给出“用默认应用打开”。
+  // .key（PEM 私钥 / Keynote）和 .dot（Graphviz / Word 模板）可能是文本，不列在这里：先按文本打开，是二进制时再转到这个页面
   doc: 'external',
-  dot: 'external',
   ppt: 'external',
   pps: 'external',
   odt: 'external',
   odp: 'external',
   pages: 'external',
-  key: 'external',
   epub: 'external',
   zip: 'external',
   '7z': 'external',

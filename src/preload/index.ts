@@ -93,7 +93,8 @@ const api: Api = {
   },
   settings: {
     load: () => ipcRenderer.invoke('settings:load'),
-    save: (s) => ipcRenderer.invoke('settings:save', s)
+    save: (s) => ipcRenderer.invoke('settings:save', s),
+    saveNow: (s) => void ipcRenderer.sendSync('settings:saveNow', s)
   },
   market: {
     registry: (force) => ipcRenderer.invoke('market:registry', !!force),
@@ -129,10 +130,10 @@ const api: Api = {
   },
   plugins: {
     detect: (id) => ipcRenderer.invoke('plugins:detect', id),
-    runPlan: (id, file) => ipcRenderer.invoke('plugins:runPlan', id, file)
+    runPlan: (id, file, root) => ipcRenderer.invoke('plugins:runPlan', id, file, root)
   },
   debug: {
-    start: (pluginId, file) => ipcRenderer.invoke('debug:start', pluginId, file),
+    start: (pluginId, file, root) => ipcRenderer.invoke('debug:start', pluginId, file, root),
     send: (session, msg) => ipcRenderer.send('debug:send', session, msg),
     stop: (session) => ipcRenderer.send('debug:stop', session),
     onMessage: (cb) => subscribe('debug:message', cb),

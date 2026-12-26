@@ -645,7 +645,7 @@ function group(id: string, title: string, files: GitFile[], kind: Kind): HTMLEle
 function fileRow(f: GitFile, kind: Kind): HTMLElement {
   const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : ''
   const actions: HTMLElement[] = [iconBtn(t('打开文件'), icons.openFile, () => void openWorking(f))]
-  if (kind === 'staged') actions.push(iconBtn(t('取消暂存更改'), icons.minus, () => void unstage([f.path])))
+  if (kind === 'staged') actions.push(iconBtn(t('取消暂存更改'), icons.minus, () => void unstage(stagedPaths(f))))
   else {
     if (kind === 'changes') actions.push(iconBtn(t('放弃更改'), icons.discard, () => void discard([f])))
     actions.push(iconBtn(kind === 'conflict' ? t('标记为已解决') : t('暂存更改'), icons.plus, () => void stage([f.path])))
@@ -686,7 +686,7 @@ function fileMenu(e: MouseEvent, f: GitFile, kind: Kind): void {
     { label: t('打开文件'), disabled: f.status === 'D', run: () => void openWorking(f) },
     'sep'
   ]
-  if (kind === 'staged') items.push({ label: t('取消暂存更改'), run: () => void unstage([f.path]) })
+  if (kind === 'staged') items.push({ label: t('取消暂存更改'), run: () => void unstage(stagedPaths(f)) })
   else items.push({ label: kind === 'conflict' ? t('标记为已解决') : t('暂存更改'), run: () => void stage([f.path]) })
   if (kind === 'changes') items.push({ label: t('放弃更改'), danger: true, run: () => void discard([f]) })
   items.push('sep', { label: t('在资源管理器中显示'), run: () => void window.api.fs.reveal(joinPath(root, f.path)) }, {
@@ -701,6 +701,11 @@ function fileMenu(e: MouseEvent, f: GitFile, kind: Kind): void {
 async function stage(paths: string[] | null): Promise<void> {
   if (!state.root) return
   await withBusy(() => window.api.git.stage(state.root!, paths))
+}
+
+/** 暂存区里和这个文件有关的路径：重命名包含旧路径的删除，要一起取消 */
+function stagedPaths(f: GitFile): string[] {
+  return f.status === 'R' && f.from ? [f.path, f.from] : [f.path]
 }
 
 async function unstage(paths: string[] | null): Promise<void> {

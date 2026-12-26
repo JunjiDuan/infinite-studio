@@ -3,6 +3,7 @@ import { promises as fs, watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
 import type { BinaryResult, DirEntry, ReadResult, TextEncodingInfo } from '../shared/types'
 import { tm } from './i18n'
+import { ignoreFilter, isIgnoredPath } from './ignore'
 import { decodeText, encodeText } from './textCodec'
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -11,11 +12,22 @@ const MAX_BINARY_BYTES = 300 * 1024 * 1024
 /** “用默认应用打开”不允许直接运行的类型，避免误点就执行了程序或脚本 */
 const RUNNABLE = /\.(exe|com|bat|cmd|msi|msp|scr|pif|cpl|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|reg|jar|app|sh|command)$/i
 const MAX_LIST = 20000
-export const IGNORED = new Set(['.git', 'node_modules', 'dist', 'out', 'release', 'target', '.next', '.venv', 'venv', '__pycache__', '.idea', '.vs'])
 
-/** 路径中是否包含被忽略的目录 */
-export function isIgnored(p: string): boolean {
-  return p.split(/[\\/]/).some((seg) => IGNORED.has(seg))
+/**
+ * 找 root 所在仓库的 .git 目录：root 可以是仓库的子文件夹；工作树（worktree）和子模块里 .git 是一个文件，内容指向真正的目录
+ */
+async function gitDirOf(root: string): Promise<string | null> {
+  for (let cur = path.resolve(root); ; cur = path.dirname(cur)) {
+    const p = path.join(cur, '.git')
+    try {
+      if ((await fs.stat(p)).isDirectory()) return p
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(await fs.readFile(p, 'utf8'))
+      if (m) return path.resolve(cur, m[1])
+    } catch {
+      /* 这一层没有 */
+    }
+    if (path.dirname(cur) === cur) return null
+  }
 }
 
 function senderWindow(e: Electron.IpcMainInvokeEvent): BrowserWindow | null {
@@ -48,13 +60,32 @@ async function exists(p: string): Promise<boolean> {
 
 /* ---------- 文件监听：每个窗口一个递归 watcher ---------- */
 
-const watchers = new Map<number, { watcher: FSWatcher; timer?: ReturnType<typeof setTimeout>; pending: Set<string>; onDestroyed: () => void }>()
+interface WatchEntry {
+  watcher: FSWatcher
+  /** .git 不在打开的文件夹里（子文件夹、worktree）时单独监听它 */
+  git?: FSWatcher
+  timer?: ReturnType<typeof setTimeout>
+  /** 这一批里第一个变化的时间 */
+  since: number
+  pending: Set<string>
+  onDestroyed: () => void
+}
+const watchers = new Map<number, WatchEntry>()
+/** 监听出错后等着重建的窗口 */
+const retries = new Map<number, ReturnType<typeof setTimeout>>()
+
+const DEBOUNCE_MS = 120
+/** 文件一直在写时也至少每隔这么久通知一次 */
+const MAX_WAIT_MS = 1000
 
 function stopWatch(wc: WebContents): void {
+  clearTimeout(retries.get(wc.id))
+  retries.delete(wc.id)
   const w = watchers.get(wc.id)
   if (!w) return
   clearTimeout(w.timer)
   w.watcher.close()
+  w.git?.close()
   watchers.delete(wc.id)
   // 每次换文件夹都会重新监听：把上一次挂的 destroyed 回调摘掉，免得越积越多
   if (!wc.isDestroyed()) wc.off('destroyed', w.onDestroyed)
@@ -69,23 +100,47 @@ function startWatch(wc: WebContents, root: string): void {
     console.warn('无法监听文件夹', root, err)
     return
   }
-  const entry = { watcher, pending: new Set<string>(), timer: undefined as ReturnType<typeof setTimeout> | undefined, onDestroyed: () => stopWatch(wc) }
+  const entry: WatchEntry = { watcher, pending: new Set(), since: 0, onDestroyed: () => stopWatch(wc) }
+  const push = (p: string) => {
+    if (!entry.pending.size) entry.since = Date.now()
+    entry.pending.add(p)
+    clearTimeout(entry.timer)
+    entry.timer = setTimeout(
+      () => {
+        const paths = [...entry.pending]
+        entry.pending.clear()
+        if (!wc.isDestroyed()) wc.send('fs:changed', paths)
+      },
+      Math.max(0, Math.min(DEBOUNCE_MS, entry.since + MAX_WAIT_MS - Date.now()))
+    )
+  }
   watcher.on('change', (_event, filename) => {
     if (!filename) return
     const rel = filename.toString()
     // .git 里只关心分支 / 提交指针（切分支、提交、拉取）和暂存区（终端里 git add）的变化，用于刷新源代码管理
-    if (isIgnored(rel) && !/^\.git[\\/](HEAD|index|MERGE_HEAD|packed-refs|refs[\\/].+)$/.test(rel)) return
-    entry.pending.add(path.join(root, rel))
-    clearTimeout(entry.timer)
-    entry.timer = setTimeout(() => {
-      const paths = [...entry.pending]
-      entry.pending.clear()
-      if (!wc.isDestroyed()) wc.send('fs:changed', paths)
-    }, 120)
+    if (isIgnoredPath(root, rel) && !/^\.git[\\/](HEAD|index|MERGE_HEAD|packed-refs|refs[\\/].+)$/.test(rel)) return
+    push(path.join(root, rel))
   })
-  watcher.on('error', (err) => console.warn('文件监听出错', err))
+  watcher.on('error', (err) => {
+    console.warn('文件监听出错', err)
+    if (watchers.get(wc.id) !== entry) return
+    // 出错后这个 watcher 不再工作：过一会儿重建（文件夹已经没了的话 startWatch 会放弃）
+    stopWatch(wc)
+    retries.set(wc.id, setTimeout(() => !wc.isDestroyed() && startWatch(wc, root), 2000))
+  })
   watchers.set(wc.id, entry)
   wc.once('destroyed', entry.onDestroyed)
+  void gitDirOf(root).then((dir) => {
+    if (!dir || path.dirname(dir) === path.resolve(root) || watchers.get(wc.id) !== entry) return
+    try {
+      entry.git = watch(dir)
+      // 当作 root/.git 里的变化通知界面，刷新分支名和源代码管理
+      entry.git.on('change', (_event, name) => /^(HEAD|index|MERGE_HEAD|packed-refs)$/.test(String(name)) && push(path.join(root, '.git', String(name))))
+      entry.git.on('error', (err) => console.warn('.git 监听出错', err))
+    } catch (err) {
+      console.warn('无法监听', dir, err)
+    }
+  })
 }
 
 export function registerFsIpc(): void {
@@ -106,10 +161,17 @@ export function registerFsIpc(): void {
 
   ipcMain.handle('fs:readDir', async (_e, dir: string): Promise<DirEntry[]> => {
     const items = await fs.readdir(dir, { withFileTypes: true })
-    return items
-      .filter((d) => d.name !== '.git')
-      .map((d) => ({ name: d.name, path: path.join(dir, d.name), isDir: d.isDirectory() }))
-      .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, 'zh-CN') : a.isDir ? -1 : 1))
+    const list = await Promise.all(
+      items
+        .filter((d) => d.name !== '.git')
+        .map(async (d) => {
+          const p = path.join(dir, d.name)
+          // 符号链接 / 目录联接：看它指向的是不是目录
+          const isDir = d.isSymbolicLink() ? await fs.stat(p).then((s) => s.isDirectory(), () => false) : d.isDirectory()
+          return { name: d.name, path: p, isDir }
+        })
+    )
+    return list.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, 'zh-CN') : a.isDir ? -1 : 1))
   })
 
   ipcMain.handle('fs:readFile', async (_e, file: string): Promise<ReadResult> => {
@@ -165,8 +227,9 @@ export function registerFsIpc(): void {
       } catch {
         continue
       }
+      const ignored = ignoreFilter(items.map((d) => d.name))
       for (const d of items) {
-        if (IGNORED.has(d.name)) continue
+        if (ignored(d.name)) continue
         const p = path.join(dir, d.name)
         if (d.isDirectory()) queue.push(p)
         else if (d.isFile()) out.push(p)
@@ -178,7 +241,9 @@ export function registerFsIpc(): void {
 
   ipcMain.handle('fs:gitBranch', async (_e, root: string) => {
     try {
-      const head = (await fs.readFile(path.join(root, '.git', 'HEAD'), 'utf8')).trim()
+      const dir = await gitDirOf(root)
+      if (!dir) return null
+      const head = (await fs.readFile(path.join(dir, 'HEAD'), 'utf8')).trim()
       const m = head.match(/^ref: refs\/heads\/(.+)$/)
       return m ? m[1] : head.slice(0, 7)
     } catch {

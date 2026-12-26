@@ -176,26 +176,46 @@ function headers(key: string | null): Record<string, string> {
   return { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) }
 }
 
+/** truncated：达到输出长度上限，后面的内容没有生成出来 */
+interface ChatText {
+  text: string
+  truncated: boolean
+}
+
+/** 接口地址|模型 → 不接受的参数 */
+const quirks = new Map<string, { newTokens: boolean; noTemperature: boolean }>()
+
 /** OpenAI 兼容的流式对话；每段文本调用 onText */
-async function openaiChat(id: AiProviderId, req: AiChatRequest, model: string, signal: AbortSignal, onText: (s: string) => void): Promise<string> {
+async function openaiChat(id: AiProviderId, req: AiChatRequest, model: string, signal: AbortSignal, onText: (s: string) => void): Promise<ChatText> {
   const ep = await endpoint(id)
-  const res = await fetch(`${ep.baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: headers(ep.key),
-    signal,
-    body: JSON.stringify({
-      model,
-      stream: true,
-      temperature: 0,
-      max_tokens: req.maxTokens ?? 8192,
-      messages: [{ role: 'system', content: req.system }, ...req.messages]
+  const known = quirks.get(`${ep.baseUrl}|${model}`) ?? { newTokens: false, noTemperature: false }
+  let res: Response
+  for (;;) {
+    res = await fetch(`${ep.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: headers(ep.key),
+      signal,
+      body: JSON.stringify({
+        model,
+        stream: true,
+        ...(known.noTemperature ? {} : { temperature: 0 }),
+        [known.newTokens ? 'max_completion_tokens' : 'max_tokens']: req.maxTokens ?? 8192,
+        messages: [{ role: 'system', content: req.system }, ...req.messages]
+      })
     })
-  })
-  if (!res.ok || !res.body) throw await httpError(res)
+    if (res.ok && res.body) break
+    // 新的 OpenAI 模型不接受 max_tokens / temperature：按报错换掉参数重试，并记住
+    const detail = res.status === 400 ? await res.clone().text().catch(() => '') : ''
+    if (!known.newTokens && /max_completion_tokens/.test(detail)) known.newTokens = true
+    else if (!known.noTemperature && /temperature/.test(detail)) known.noTemperature = true
+    else throw await httpError(res)
+    quirks.set(`${ep.baseUrl}|${model}`, known)
+  }
+  let truncated = false
   let out = ''
   let buf = ''
   const decoder = new TextDecoder()
-  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+  for await (const chunk of res.body! as unknown as AsyncIterable<Uint8Array>) {
     buf += decoder.decode(chunk, { stream: true })
     let nl: number
     while ((nl = buf.indexOf('\n')) >= 0) {
@@ -203,20 +223,25 @@ async function openaiChat(id: AiProviderId, req: AiChatRequest, model: string, s
       buf = buf.slice(nl + 1)
       if (!line.startsWith('data:')) continue
       const data = line.slice(5).trim()
-      if (data === '[DONE]') return out
+      if (data === '[DONE]') return { text: out, truncated }
+      let j: { choices?: { delta?: { content?: string }; finish_reason?: string | null }[]; error?: { message?: string } | string }
       try {
-        const j = JSON.parse(data) as { choices?: { delta?: { content?: string } }[] }
-        const s = j.choices?.[0]?.delta?.content
-        if (s) {
-          out += s
-          onText(s)
-        }
+        j = JSON.parse(data) as typeof j
       } catch {
-        /* 心跳等非 JSON 行 */
+        // 心跳等非 JSON 行
+        continue
+      }
+      // 生成到一半服务端出错：错误写在流里，HTTP 状态仍是 200
+      if (j.error) throw new Error(typeof j.error === 'string' ? j.error : j.error.message || JSON.stringify(j.error))
+      if (j.choices?.[0]?.finish_reason === 'length') truncated = true
+      const s = j.choices?.[0]?.delta?.content
+      if (s) {
+        out += s
+        onText(s)
       }
     }
   }
-  return out
+  return { text: out, truncated }
 }
 
 /** Claude 当前这几个模型支持服务端拒答回退（fallbacks: "default"） */
@@ -242,7 +267,7 @@ async function claudeChat(
   effort: 'low' | 'medium' | 'high',
   signal: AbortSignal,
   onText: (s: string) => void
-): Promise<string> {
+): Promise<ChatText> {
   const k = await resolveKey('anthropic')
   const client = claudeClient(k?.key ?? null)
   const fallback = CLAUDE_FALLBACK_MODELS.has(model)
@@ -273,7 +298,7 @@ async function claudeChat(
     }
     const msg = await stream.finalMessage()
     if (msg.stop_reason === 'refusal') throw new Error(tm('Claude 拒绝了这个请求'))
-    return out
+    return { text: out, truncated: msg.stop_reason === 'max_tokens' }
   } catch (e) {
     if (e instanceof Anthropic.APIUserAbortError) throw new Cancelled()
     if (e instanceof Anthropic.AuthenticationError) throw new Error(k ? tm('API Key 无效或没有权限') : tm('还没有配置 {0} 的 API Key（设置 → 智慧能力）', 'Claude'))
@@ -285,7 +310,7 @@ async function claudeChat(
   }
 }
 
-async function chat(id: AiProviderId, req: AiChatRequest, kind: 'completion' | 'edit', signal: AbortSignal, onText: (s: string) => void): Promise<string> {
+async function chat(id: AiProviderId, req: AiChatRequest, kind: 'completion' | 'edit', signal: AbortSignal, onText: (s: string) => void): Promise<ChatText> {
   const model = modelFor(id, req.model, kind)
   if (id === 'anthropic') return claudeChat(req, model, kind === 'completion' ? 'low' : 'medium', signal, onText)
   return openaiChat(id, req, model, signal, onText)
@@ -333,7 +358,7 @@ async function complete(req: AiCompleteRequest, signal: AbortSignal): Promise<st
     '',
     req.prefix + CURSOR + req.suffix
   ].join('\n')
-  const out = await chat(id, { provider: id, model, system: COMPLETE_SYSTEM, messages: [{ role: 'user', content: user }], maxTokens: id === 'anthropic' ? 4096 : 256 }, 'completion', signal, () => {})
+  const { text: out } = await chat(id, { provider: id, model, system: COMPLETE_SYSTEM, messages: [{ role: 'user', content: user }], maxTokens: id === 'anthropic' ? 4096 : 256 }, 'completion', signal, () => {})
   return stripFences(out)
 }
 
@@ -401,10 +426,10 @@ export function registerAiIpc(): void {
     const r = begin(e.sender, id, 180_000)
     const wc = e.sender
     try {
-      const text = await chat(req.provider, req, req.kind === 'completion' ? 'completion' : 'edit', r.signal, (s) => {
+      const { text, truncated } = await chat(req.provider, req, req.kind === 'completion' ? 'completion' : 'edit', r.signal, (s) => {
         if (!wc.isDestroyed()) wc.send('ai:delta', id, s)
       })
-      return { ok: true, text }
+      return { ok: true, text, ...(truncated ? { truncated } : {}) }
     } catch (err) {
       return fail(err, r.signal)
     } finally {
@@ -418,7 +443,7 @@ export function registerAiIpc(): void {
     const r = begin(e.sender, `test-${id}`, 60_000)
     try {
       const req: AiChatRequest = { provider: id, model: str(model, 200) || undefined, system: 'Reply with the single word OK.', messages: [{ role: 'user', content: 'ping' }], maxTokens: id === 'anthropic' ? 2048 : 16 }
-      const text = await chat(id, req, 'edit', r.signal, () => {})
+      const { text } = await chat(id, req, 'edit', r.signal, () => {})
       return { ok: true, text: text.trim() || 'OK' }
     } catch (err) {
       return fail(err, r.signal)

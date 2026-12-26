@@ -9,7 +9,7 @@ import { tm } from './i18n'
 import { GdbAdapter } from './dap/gdb'
 import { JdbAdapter } from './dap/jdb'
 import type { Adapter } from './dap/shim'
-import { buildRoot, ccArgs, cppTarget, csharpTarget, detectLanguage, cachedToolchains, exec, javacArgs, javaTarget } from './toolchains'
+import { buildRoot, ccArgs, cppTarget, csharpTarget, detectLanguage, cachedToolchains, exec, findVenv, javacArgs, javaTarget } from './toolchains'
 
 /**
  * 调试会话：页面用 DAP（Debug Adapter Protocol）和适配器对话，主进程只负责转发。
@@ -75,7 +75,7 @@ const UNBUFFERED = `#include <stdio.h>
 __attribute__((constructor)) static void infinite_studio_unbuffered(void) { setvbuf(stdout, NULL, _IONBF, 0); setvbuf(stderr, NULL, _IONBF, 0); }
 `
 
-async function prepare(pluginId: string, file: string): Promise<{ adapter: Adapter; adapterId: string; launch: Record<string, unknown> } | { error: string; output?: string }> {
+async function prepare(pluginId: string, file: string, root?: string | null): Promise<{ adapter: Adapter; adapterId: string; launch: Record<string, unknown> } | { error: string; output?: string }> {
   await detectLanguage(pluginId)
   const tc = cachedToolchains()
   if (pluginId === 'python') {
@@ -83,10 +83,12 @@ async function prepare(pluginId: string, file: string): Promise<{ adapter: Adapt
     if (!py) return { error: tm('没有找到 Python 解释器，请先在插件页安装 Python 插件') }
     if (!py.debugpy) return { error: tm('没有安装 debugpy，请在插件页点击 Python 插件的“安装”') }
     const cwd = path.dirname(file)
+    // 程序用项目虚拟环境的 Python 运行；适配器仍用装了 debugpy 的那个（它会把 debugpy 带进被调试的进程，虚拟环境里不用装）
+    const python = findVenv(cwd, root) ?? py.exe
     return {
       adapter: new ProcessAdapter(py.exe, ['-m', 'debugpy.adapter'], cwd),
       adapterId: 'python',
-      launch: { name: path.basename(file), type: 'python', request: 'launch', program: file, cwd, python: py.exe, console: 'integratedTerminal', justMyCode: true }
+      launch: { name: path.basename(file), type: 'python', request: 'launch', program: file, cwd, python, console: 'integratedTerminal', justMyCode: true }
     }
   }
   if (pluginId === 'cpp') {
@@ -146,9 +148,9 @@ function kill(id: number): void {
 }
 
 export function registerDebugIpc(): void {
-  ipcMain.handle('debug:start', async (e, pluginId: string, file: string): Promise<DebugStart> => {
+  ipcMain.handle('debug:start', async (e, pluginId: string, file: string, root?: string | null): Promise<DebugStart> => {
     try {
-      const r = await prepare(pluginId, file)
+      const r = await prepare(pluginId, file, root)
       if ('error' in r) return { ok: false, error: r.error, output: r.output }
       const id = nextId++
       const wc = e.sender

@@ -2,7 +2,7 @@ import { ipcMain } from 'electron'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { AiIndexStatus, AiSnippet } from '../shared/ai'
-import { IGNORED } from './fsService'
+import { ignoreFilter } from './ignore'
 
 /**
  * 项目代码索引：给行内补全、内联编辑和 AI 对话的工具检索“和这里相关的代码”。
@@ -154,8 +154,9 @@ class CodeIndex {
       } catch {
         continue
       }
+      const ignored = ignoreFilter(items.map((d) => d.name))
       for (const d of items) {
-        if (IGNORED.has(d.name) || (d.name.startsWith('.') && d.isDirectory())) continue
+        if (ignored(d.name) || (d.name.startsWith('.') && d.isDirectory())) continue
         const p = path.join(dir, d.name)
         if (d.isDirectory()) queue.push(p)
         else if (d.isFile() && EXTS.has(path.extname(d.name).slice(1).toLowerCase())) {
@@ -278,11 +279,12 @@ class CodeIndex {
         return !(ex && path.resolve(c.file).toLowerCase() === ex && c.end >= exclude!.start && c.start <= exclude!.end)
       })
       .sort((a, b) => b[1] - a[1])
+      // 先取出块本身：下面读文件期间后台扫描可能删掉块、重新编号，编号就不能用了
+      .map(([id, score]) => ({ c: this.chunks[id]!, score }))
     const out: AiSnippet[] = []
     const perFile = new Map<string, number>()
-    for (const [id, score] of ranked) {
+    for (const { c, score } of ranked) {
       if (out.length >= k) break
-      const c = this.chunks[id]!
       // 同一个文件最多取 2 块，结果更分散
       const n = perFile.get(c.file) ?? 0
       if (n >= 2) continue

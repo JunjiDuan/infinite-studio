@@ -173,4 +173,5 @@ export interface AiChatRequest {
   kind?: 'completion' | 'edit'
 }
 
-export type AiResult = { ok: true; text: string } | { ok: false; error: string; cancelled?: boolean }
+/** truncated：输出达到长度上限被截断，text 不完整 */
+export type AiResult = { ok: true; text: string; truncated?: boolean } | { ok: false; error: string; cancelled?: boolean }

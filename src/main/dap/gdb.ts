@@ -90,8 +90,16 @@ const str = (v: MiValue | undefined): string => (typeof v === 'string' ? v : '')
 const tuple = (v: MiValue | undefined): MiTuple => (v && typeof v === 'object' && !Array.isArray(v) ? v : {})
 const list = (v: MiValue | undefined): MiValue[] => (Array.isArray(v) ? v : [])
 
-/** MI 记录在一行里的位置：程序输出没换行时，记录会接在程序输出后面 */
-const RECORD = /(\d*)([\^*=])(done|running|connected|error|exit|stopped|[a-z]+(?:-[a-z]+)+)(,|$)/
+/**
+ * 命令结果（12^done,…）和异步事件（*stopped,reason="…"）。程序和 gdb 共用一个输出管道，程序输出没换行时记录会接在它后面，
+ * 所以要在行中间找。程序自己也可能输出 mode=read-only、x=error 这样的文字，因此只认已知的事件名、且后面跟着 名字="…" 的参数；
+ * 命令结果则要求编号是正在等待的命令（见 findRecord）
+ */
+const RESULT = /(\d+)\^(done|running|connected|error|exit)(?=,|$)/g
+const ASYNC =
+  /([*=])(stopped|running|thread-created|thread-exited|thread-selected|thread-group-(?:added|removed|started|exited)|library-(?:loaded|unloaded)|breakpoint-(?:created|modified|deleted)|cmd-param-changed|memory-changed|record-(?:started|stopped)|traceframe-changed|tsv-(?:created|deleted|modified))(?=,[a-z][\w-]*=["{[])/
+/** 整行就是一个事件（没有参数，或者是上面没列出的事件名） */
+const ASYNC_LINE = /^([*=])(stopped|running|[a-z]+(?:-[a-z]+)+)(?=$|,[a-z][\w-]*=["{[])/
 const STREAM = /^([~@&])"/
 
 interface Pending {
@@ -164,19 +172,18 @@ export class GdbAdapter extends Shim {
       if (sm[1] === '@') this.output(parseMi(`x=${line.slice(1)}`).x as string)
       return
     }
-    const m = RECORD.exec(line)
+    const m = this.findRecord(line)
     if (!m) {
       this.output(line + '\n')
       return
     }
     if (m.index > 0) this.output(line.slice(0, m.index))
-    const rest = line.slice(m.index + m[0].length)
-    const [, token, sym, cls] = m
-    const data = parseMi(rest)
+    const { token, sym, cls } = m
+    const data = parseMi(line.slice(m.end).replace(/^,/, ''))
     if (sym === '^') {
-      const p = this.pending.get(Number(token))
+      const p = this.pending.get(token)
       if (!p) return
-      this.pending.delete(Number(token))
+      this.pending.delete(token)
       if (cls === 'error') p.reject(new Error(str(data.msg) || 'gdb error'))
       else p.resolve(data)
     } else if (sym === '*') {
@@ -184,6 +191,21 @@ export class GdbAdapter extends Shim {
     } else if (sym === '=') {
       if (cls === 'thread-group-exited' && data['exit-code'] !== undefined) this.exitCode = parseInt(str(data['exit-code']), 8) || 0
     }
+  }
+
+  /** 找一行里的 MI 记录；没有则整行都是程序输出 */
+  private findRecord(line: string): { index: number; end: number; token: number; sym: string; cls: string } | null {
+    const a = ASYNC_LINE.exec(line) ?? ASYNC.exec(line)
+    const async = a && { index: a.index, end: a.index + a[0].length, token: 0, sym: a[1], cls: a[2] }
+    for (const r of line.matchAll(RESULT)) {
+      if (async && async.index < r.index) break
+      // 程序输出的最后可能也是数字（"5" 后面接 "12^done"）：从长到短取正在等待的编号
+      for (let i = 0; i < r[1].length; i++) {
+        const token = Number(r[1].slice(i))
+        if (r[1][i] !== '0' && this.pending.has(token)) return { index: r.index + i, end: r.index + r[0].length, token, sym: '^', cls: r[2] }
+      }
+    }
+    return async
   }
 
   private async onStopped(r: MiTuple): Promise<void> {

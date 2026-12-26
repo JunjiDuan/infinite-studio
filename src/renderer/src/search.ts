@@ -17,6 +17,8 @@ let replaceAllBtn: HTMLButtonElement
 let reqId = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 let last: SearchResult | null = null
+/** last 是用什么条件搜出来的 */
+let lastQuery: { q: string; opts: SearchOptions } | null = null
 
 function toggleBtn(key: keyof SearchOptions, label: string, title: string): HTMLButtonElement {
   const b: HTMLButtonElement = h(
@@ -164,9 +166,11 @@ async function run(): Promise<void> {
   }
   const id = ++reqId
   summaryEl.textContent = t('搜索中…')
-  const r = await window.api.search.run(id, root, q, { ...opts })
+  const o = { ...opts }
+  const r = await window.api.search.run(id, root, q, o)
   if (id !== reqId || !r) return
   last = r
+  lastQuery = { q, opts: o }
   render()
 }
 
@@ -180,6 +184,7 @@ function render(): void {
     return
   }
   summaryEl.textContent = r.total ? t('{0} 个文件中有 {1} 个结果{2}', r.files.length, r.total, r.truncated ? t('（结果过多，只显示前 5000 个）') : '') : t('没有结果')
+  if (r.skippedLarge) summaryEl.textContent += t('（{0} 个大于 1 MB 的文件未搜索）', r.skippedLarge)
   const rows: HTMLElement[] = []
   for (const f of r.files) {
     const open = !collapsed.has(f.path)
@@ -225,7 +230,13 @@ function render(): void {
 
 async function replaceAll(): Promise<void> {
   const r = last
-  if (!r || !r.total || !input.value) return
+  const query = lastQuery
+  if (!r || !r.total || !query || !input.value) return
+  // 改了关键词或选项、新结果还没出来：这时替换的对象和看到的结果不一致
+  if (input.value !== query.q || (Object.keys(opts) as (keyof SearchOptions)[]).some((k) => opts[k] !== query.opts[k])) {
+    toast(t('搜索条件已改变，等新结果出来后再替换'))
+    return
+  }
   const dirty = new Set(tabs.filter(isDirty).map((t) => t.path))
   const targets = r.files.map((f) => f.path).filter((p) => ![...dirty].some((d) => samePath(d, p)))
   const skipped = r.files.length - targets.length
@@ -237,8 +248,18 @@ async function replaceAll(): Promise<void> {
   const skipNote = skipped ? t('\n\n有 {0} 个文件存在未保存的修改，会被跳过。', skipped) : ''
   if (!confirm(t('把 {0} 个文件中的匹配项替换为{1}吗？{2}', targets.length, what, skipNote))) return
   try {
-    const res = await window.api.search.replace(input.value, { ...opts }, replaceInput.value, targets)
-    toast(t('已在 {0} 个文件中替换 {1} 处', res.files, res.replaced))
+    const res = await window.api.search.replace(query.q, query.opts, replaceInput.value, targets)
+    const done = t('已在 {0} 个文件中替换 {1} 处', res.files, res.replaced)
+    const problems: string[] = []
+    if (res.stalled) problems.push(t('这个正则表达式太耗时，替换中途停止，后面的文件没有处理。'))
+    if (res.failed.length) {
+      const root = state.root ?? ''
+      const list = res.failed.slice(0, 10).map((f) => `${relative(root, f.path)}：${/GBK/.test(f.message) ? t('替换后的内容无法用 GBK 编码保存') : f.message === 'unknown encoding' ? t('文件编码无法识别') : f.message}`)
+      if (res.failed.length > list.length) list.push('…')
+      problems.push(t('{0} 个文件没有替换，内容保持不变：', res.failed.length) + '\n' + list.join('\n'))
+    }
+    if (problems.length) alert([done, ...problems].join('\n\n'))
+    else toast(done)
   } catch (e) {
     toast(t('替换失败：') + String(e))
   }

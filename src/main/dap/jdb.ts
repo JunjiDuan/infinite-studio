@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { childEnv } from '../plugins'
+import { classAt, classesOf } from './classLines'
 import { CAPABILITIES, Shim, type DapRequest } from './shim'
 
 /**
@@ -91,7 +92,8 @@ export class JdbAdapter extends Shim {
       for (const c of this.queue) c.reject(new Error('jdb exited'))
       this.queue = []
       this.current = null
-      this.finish(0)
+      // jdb 不报告被调试程序的退出码：不传，界面就不显示一个假的 0
+      this.finish()
       this.onExit(code ?? 0)
     })
   }
@@ -193,7 +195,7 @@ export class JdbAdapter extends Shim {
       return
     }
     if (/^The application exited/.test(line) || /^The application has been disconnected/.test(line)) {
-      this.finish(0)
+      this.finish()
       this.kill()
       return
     }
@@ -288,11 +290,18 @@ export class JdbAdapter extends Shim {
       case 'setBreakpoints': {
         const file: string = a.source?.path
         const cls = this.classFor(file)
+        // 内部类、匿名类里的行要把断点设在它们自己的类上
+        const classes = this.launch ? classesOf(path.join(this.launch.classpath, ...cls.split('.').slice(0, -1)), path.basename(file)) : []
         for (const old of this.bps.get(file) ?? []) await this.cmd(`clear ${old.spec}`).catch(() => '')
         const list: { spec: string; line: number }[] = []
         const out = []
         for (const bp of (a.breakpoints ?? []) as { line: number }[]) {
-          const spec = `${cls}:${bp.line}`
+          const owner = classes.length ? classAt(classes, bp.line) : cls
+          if (!owner) {
+            out.push({ verified: false, line: bp.line, message: `No code at line ${bp.line}` })
+            continue
+          }
+          const spec = `${owner}:${bp.line}`
           const r = await this.cmd(`stop at ${spec}`).catch((e: Error) => e.message)
           const ok = /Set breakpoint|Deferring breakpoint|already set/i.test(r)
           if (ok) list.push({ spec, line: bp.line })

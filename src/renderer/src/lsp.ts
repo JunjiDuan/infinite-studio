@@ -151,11 +151,14 @@ class Client {
           }
         }
       })
+      // 初始化期间进程退出（请求以 null 结束）或已被停止：不能再当成就绪
+      if ((this.status as Status) !== 'starting') throw new Error('language server exited during startup')
       this.caps = res?.capabilities ?? {}
       this.notify('initialized', {})
       this.registerProviders()
       this.status = 'ready'
     } catch (e) {
+      if ((this.status as Status) === 'stopped') throw e
       this.status = 'failed'
       console.warn(`${this.info.name} 语言服务启动失败`, e)
       toast(t('{0} 语言服务启动失败', this.info.name))

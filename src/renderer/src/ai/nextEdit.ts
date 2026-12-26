@@ -181,7 +181,7 @@ async function predict(s: State): Promise<void> {
   const r = await req.done
   if (s.cancel === req.cancel) s.cancel = undefined
   // 期间用户又改了、换了文件：作废
-  if (seq !== s.reqSeq || !r.ok || editor.getModel() !== model || model.getVersionId() !== version) return
+  if (seq !== s.reqSeq || !r.ok || r.truncated || editor.getModel() !== model || model.getVersionId() !== version) return
   const parsed = parse(r.text)
   if (!parsed) return
   let { start, end } = parsed
@@ -392,7 +392,20 @@ export function initNextEdit(): void {
       s.prev = s.prevModel ? s.prevModel.getValue(monaco.editor.EndOfLinePreference.LF) : ''
     }
     editor.onDidChangeModel(reset)
-    editor.onDidChangeModelContent((e) => onChange(s, e))
+    // 更新跟踪用的装饰时，Monaco 会接着派发排队中的下一个修改事件；这时再改装饰会抛错，所以排队逐个处理
+    const queue: monaco.editor.IModelContentChangedEvent[] = []
+    let busy = false
+    editor.onDidChangeModelContent((e) => {
+      queue.push(e)
+      if (busy) return
+      busy = true
+      try {
+        for (let next = queue.shift(); next; next = queue.shift()) onChange(s, next)
+      } finally {
+        queue.length = 0
+        busy = false
+      }
+    })
     s.hintEl.addEventListener('mousedown', (e) => {
       e.preventDefault()
       if (s.sug?.phase === 'jump') jump(s)

@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { childEnv } from './plugins'
+import { killTree } from './proc'
+import { decodeLines } from './textCodec'
 
 /**
  * AI 对话的 runTests 工具：识别项目的测试命令并运行，返回退出码和输出（太长时保留结尾）。
@@ -55,31 +57,45 @@ function run(plan: Plan, root: string, filter?: string): Promise<{ ok: boolean; 
   const args = [...plan.args, ...(filter && plan.filter ? plan.filter(filter) : [])]
   const command = [plan.label, ...(filter && plan.filter ? plan.filter(filter) : [])].join(' ')
   return new Promise((resolve) => {
-    let out = ''
+    // 攒字节，最后一起解码：按块解码会把跨块的汉字拆坏
+    let chunks: Buffer[] = []
+    let size = 0
     const add = (b: Buffer) => {
-      out += b.toString('utf8')
-      if (out.length > MAX_OUT * 2) out = out.slice(-MAX_OUT)
+      chunks.push(b)
+      size += b.length
+      if (size > MAX_OUT * 8) {
+        const tail = Buffer.concat(chunks).subarray(-MAX_OUT * 4)
+        chunks = [tail]
+        size = tail.length
+      }
     }
     // .cmd / .bat 只能经由 shell 启动；参数都经过了检查，不含 shell 元字符
     const viaShell = isWin && /\.(cmd|bat)$/i.test(plan.cmd)
     const file = viaShell && /\s/.test(plan.cmd) ? `"${plan.cmd}"` : plan.cmd
-    const child = spawn(file, args, { cwd: root, env: { ...childEnv(), CI: '1', FORCE_COLOR: '0' }, windowsHide: true, shell: viaShell })
+    const child = spawn(file, args, { cwd: root, env: { ...childEnv(), CI: '1', FORCE_COLOR: '0' }, windowsHide: true, shell: viaShell, detached: !isWin })
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill()
+      // 要连同子孙进程一起结束：只结束外层的 cmd.exe / npm，测试进程还会继续跑并占着输出管道，close 一直不来
+      killTree(child)
+      setTimeout(() => finish(null), 5000)
     }, TIMEOUT)
+    let settled = false
+    const finish = (code: number | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const out = decodeLines(Buffer.concat(chunks)).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+      const output = out.length > MAX_OUT ? '… (earlier output truncated)\n' + out.slice(-MAX_OUT) : out
+      resolve({ ok: code === 0 && !timedOut, exitCode: code, command, output, timedOut })
+    }
     child.stdout.on('data', add)
     child.stderr.on('data', add)
     child.on('error', (e) => {
       clearTimeout(timer)
       resolve({ ok: false, exitCode: null, command, output: `Failed to start ${plan.cmd}: ${e.message}` })
     })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      const output = out.length > MAX_OUT ? '… (earlier output truncated)\n' + out.slice(-MAX_OUT) : out
-      resolve({ ok: code === 0 && !timedOut, exitCode: code, command, output: output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''), timedOut })
-    })
+    child.on('close', finish)
   })
 }
 

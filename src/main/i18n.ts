@@ -200,7 +200,12 @@ const EN: Record<string, string> = {
   '虚拟环境创建失败：{0}': 'Failed to create the virtual environment: {0}',
   'Git 仓库初始化失败：{0}': 'Failed to initialize the Git repository: {0}',
   '没有找到 git': 'git not found',
-  选择项目位置: 'Choose project location'
+  选择项目位置: 'Choose project location',
+  设置文件已损坏: 'The settings file is damaged',
+  '已恢复到上一次保存前的设置。': 'Settings were restored from the backup made before the last save.',
+  '没有可用的备份，已使用默认设置。': 'No usable backup was found, so default settings are in use.',
+  '损坏的文件保留在：{0}': 'The damaged file was kept at: {0}',
+  '这个正则表达式太耗时，搜索已停止': 'This regular expression takes too long; the search was stopped'
 }
 
 /** 和渲染进程的 t() 一样：键是中文原文，{0} 是参数；语言包里没有的条目显示英文 */

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { Settings } from '../shared/types'
@@ -22,7 +22,7 @@ import { registerWebPanelIpc } from './webPanel'
 import { registerAiIpc } from './ai'
 import { registerCodeIndexIpc } from './codeIndex'
 import { registerTestRunnerIpc } from './testRunner'
-import { getLocalePack, getSavedLocale, setMainLocale } from './i18n'
+import { getLocalePack, getSavedLocale, setMainLocale, tm } from './i18n'
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json')
 
@@ -31,12 +31,86 @@ function themeBg(theme: string | undefined): string {
   return (theme && bg[theme]) || '#16151B'
 }
 
-async function readSettings(): Promise<Settings | null> {
+const backupFile = () => settingsFile() + '.bak'
+
+function parseSettings(raw: string): Settings | null {
   try {
-    return JSON.parse(await fs.readFile(settingsFile(), 'utf8')) as Settings
+    const v = JSON.parse(raw) as unknown
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Settings) : null
   } catch {
     return null
   }
+}
+
+/** 设置文件损坏只提示一次 */
+let warnedBroken = false
+
+/**
+ * 读设置。文件不存在（第一次启动）返回 null；内容损坏时留一份原文件，改用上次保存前的备份；
+ * 其他读取错误（被占用、没权限）往外抛：这时不能当成“没有设置”，否则下一次保存会把其余设置全部清掉
+ */
+async function readSettingsStrict(): Promise<Settings | null> {
+  let raw: string
+  try {
+    raw = await fs.readFile(settingsFile(), 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw e
+  }
+  const s = parseSettings(raw)
+  if (s) return s
+  const backup = parseSettings(await fs.readFile(backupFile(), 'utf8').catch(() => ''))
+  if (!warnedBroken) {
+    warnedBroken = true
+    const kept = settingsFile() + '.broken'
+    await fs.copyFile(settingsFile(), kept).catch(() => undefined)
+    // 提示框要等界面语言定下来再弹
+    setTimeout(() => {
+      void dialog.showMessageBox({
+        type: 'warning',
+        message: tm('设置文件已损坏'),
+        detail: (backup ? tm('已恢复到上一次保存前的设置。') : tm('没有可用的备份，已使用默认设置。')) + '\n' + tm('损坏的文件保留在：{0}', kept)
+      })
+    }, 1500)
+  }
+  return backup
+}
+
+async function readSettings(): Promise<Settings | null> {
+  return readSettingsStrict().catch((e) => {
+    console.warn('读取设置失败', e)
+    return null
+  })
+}
+
+// 窗口只发改动过的字段，这里合并进磁盘上的设置：多个窗口各改各的，不会用自己手里的旧副本覆盖别的窗口的修改。
+// 所有保存排成一队执行，读-合并-写之间不会被另一个窗口插进来
+let saving: Promise<void> = Promise.resolve()
+let pendingSaves = 0
+let tmpSeq = 0
+
+function saveSettings(patch: Partial<Settings>): Promise<void> {
+  pendingSaves++
+  const job = saving
+    .then(async () => {
+      if (!patch || typeof patch !== 'object') return
+      const cur = await readSettingsStrict()
+      const merged = { ...(cur ?? {}), ...patch } as Settings
+      await fs.mkdir(path.dirname(settingsFile()), { recursive: true })
+      const tmp = `${settingsFile()}.${process.pid}.${++tmpSeq}.tmp`
+      try {
+        await fs.writeFile(tmp, JSON.stringify(merged, null, 2), 'utf8')
+        if (cur) await fs.writeFile(backupFile(), JSON.stringify(cur, null, 2), 'utf8').catch(() => undefined)
+        await fs.rename(tmp, settingsFile())
+      } catch (e) {
+        await fs.rm(tmp, { force: true }).catch(() => undefined)
+        throw e
+      }
+      setMainLocale(merged.locale, undefined, merged.plugins)
+    })
+    .finally(() => pendingSaves--)
+  saving = job.catch(() => undefined)
+  return job
 }
 
 type OpenRequest = { folder: string; file?: string; run?: string }
@@ -145,27 +219,11 @@ function registerIpc(): void {
   // 界面语言要在页面脚本执行前就知道（界面是启动时一次性搭好的），所以用同步消息
   ipcMain.on('app:locale', (e) => (e.returnValue = getSavedLocale()))
   ipcMain.on('app:localePack', (e) => (e.returnValue = getLocalePack()))
-  // 窗口只发改动过的字段，这里合并进磁盘上的设置：多个窗口各改各的，不会用自己手里的旧副本覆盖别的窗口的修改。
-  // 所有保存排成一队执行，读-合并-写之间不会被另一个窗口插进来
-  let saving: Promise<void> = Promise.resolve()
-  let tmpSeq = 0
-  ipcMain.handle('settings:save', (_e, patch: Partial<Settings>) => {
-    const job = saving.then(async () => {
-      if (!patch || typeof patch !== 'object') return
-      const merged = { ...((await readSettings()) ?? {}), ...patch } as Settings
-      await fs.mkdir(path.dirname(settingsFile()), { recursive: true })
-      const tmp = `${settingsFile()}.${process.pid}.${++tmpSeq}.tmp`
-      try {
-        await fs.writeFile(tmp, JSON.stringify(merged, null, 2), 'utf8')
-        await fs.rename(tmp, settingsFile())
-      } catch (e) {
-        await fs.rm(tmp, { force: true }).catch(() => undefined)
-        throw e
-      }
-      setMainLocale(merged.locale, undefined, merged.plugins)
-    })
-    saving = job.catch(() => undefined)
-    return job
+  ipcMain.handle('settings:save', (_e, patch: Partial<Settings>) => saveSettings(patch))
+  // 窗口关闭时还没存的改动：用同步消息保证送达，写盘照常排队（退出前会等它写完）
+  ipcMain.on('settings:saveNow', (e, patch: Partial<Settings>) => {
+    saveSettings(patch).catch((err) => console.warn('保存设置失败', err))
+    e.returnValue = true
   })
 
   registerFsIpc()
@@ -193,7 +251,27 @@ function registerIpc(): void {
 Menu.setApplicationMenu(null)
 registerPluginScheme()
 
+// 只运行一个实例：两个进程共用一份数据（设置、API Key、插件）会互相覆盖。再次启动时切到已有的窗口。
+// 开发时不限制，免得和已安装的版本冲突
+const primary = !app.isPackaged || app.requestSingleInstanceLock()
+if (!primary) app.quit()
+app.on('second-instance', () => {
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => w.isVisible() || w.isMinimized())
+  if (!win) return void createWindow()
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+})
+
+// 设置还在写盘时先等写完再退出
+app.on('will-quit', (e) => {
+  if (!pendingSaves) return
+  e.preventDefault()
+  void saving.then(() => app.quit())
+})
+
 app.whenReady().then(() => {
+  if (!primary) return
   app.setAppUserModelId('studio.infinite.ide')
   registerIpc()
   // IDE 桥接服务每个窗口一个，窗口登记或第一次开终端时创建

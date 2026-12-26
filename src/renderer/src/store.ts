@@ -68,7 +68,7 @@ function snapshot(s: Settings): Record<string, string> {
  * 只保存这个窗口改过的字段：主进程把它们合并进磁盘上的设置。
  * 每个窗口手里都有一份启动时读到的设置，整份写回会把别的窗口刚改的设置（主题、最近打开的文件夹等）冲掉。
  */
-export function saveSettings(): Promise<void> {
+function changedSettings(): { now: Record<string, string>; patch: Partial<Settings> } | null {
   const now = snapshot(state.settings)
   const patch: Record<string, unknown> = {}
   for (const k of new Set([...Object.keys(now), ...Object.keys(savedSnapshot)])) {
@@ -76,10 +76,15 @@ export function saveSettings(): Promise<void> {
     // 删掉的字段传 null：JSON 里 undefined 会被丢掉，主进程就合并不到
     patch[k] = k in now ? (state.settings as unknown as Record<string, unknown>)[k] : null
   }
-  if (!Object.keys(patch).length) return Promise.resolve()
+  return Object.keys(patch).length ? { now, patch: patch as Partial<Settings> } : null
+}
+
+export function saveSettings(): Promise<void> {
+  const c = changedSettings()
+  if (!c) return Promise.resolve()
   const prev = savedSnapshot
-  savedSnapshot = now
-  return window.api.settings.save(patch as Partial<Settings>).catch((e) => {
+  savedSnapshot = c.now
+  return window.api.settings.save(c.patch).catch((e) => {
     // 没存上：下次保存时再把这些字段带上
     savedSnapshot = prev
     throw e
@@ -134,8 +139,20 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 export function persist(): void {
   clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
+    saveTimer = undefined
     saveSettings().catch((e) => console.error('保存设置失败', e))
   }, 300)
+}
+
+/** 窗口关闭前：还在等去抖的改动马上存 */
+export function flushSettings(): void {
+  if (saveTimer === undefined) return
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  const c = changedSettings()
+  if (!c) return
+  savedSnapshot = c.now
+  window.api.settings.saveNow(c.patch)
 }
 
 /** 修改外观（主题、强调色、字体、字号） */
@@ -153,8 +170,8 @@ export function isFocus(): boolean {
 
 export function isSidebarVisible(): boolean {
   if (isFocus()) return false
-  // 没打开文件夹时，只有插件和系统监视器视图可以单独打开
-  if (!state.root) return (state.sideView === 'plugins' || state.sideView === 'monitor') && state.sidebarOverride === true
+  // 没打开文件夹时，只有插件、运行和调试、系统监视器视图可以单独打开
+  if (!state.root) return (state.sideView === 'plugins' || state.sideView === 'debug' || state.sideView === 'monitor') && state.sidebarOverride === true
   return state.sidebarOverride ?? true
 }
 

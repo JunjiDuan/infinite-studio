@@ -1406,4 +1406,11 @@ export const EN: Record<string, string> = {
   '正在导出…': 'Exporting…',
   '已导出：{0}': 'Exported: {0}',
   '导出失败：': 'Export failed: ',
+  '（{0} 个大于 1 MB 的文件未搜索）': ' ({0} files larger than 1 MB were not searched)',
+  '搜索条件已改变，等新结果出来后再替换': 'The search has changed. Wait for the new results before replacing',
+  '这个正则表达式太耗时，替换中途停止，后面的文件没有处理。': 'This regular expression takes too long. Replacing stopped partway and the remaining files were not processed.',
+  '替换后的内容无法用 GBK 编码保存': 'the replaced text cannot be saved in GBK encoding',
+  文件编码无法识别: 'unrecognized file encoding',
+  '{0} 个文件没有替换，内容保持不变：': '{0} files were not replaced and are unchanged:',
+  '代码太长，生成的内容不完整，没有应用。请缩小范围再试': 'The code is too long and the result was cut off, so it was not applied. Try a smaller range'
 }

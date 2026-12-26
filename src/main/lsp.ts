@@ -1,10 +1,11 @@
 import { app, ipcMain, type WebContents } from 'electron'
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { LspServerInfo } from '../shared/types'
 import { Framer, frame } from './framing'
 import { tm } from './i18n'
+import { findOnPath } from './proc'
 import { cachedToolchains } from './toolchains'
 
 interface Launch {
@@ -17,19 +18,10 @@ interface ServerDef extends LspServerInfo {
   resolve(): Launch | null
 }
 
-function which(cmd: string): string | null {
-  try {
-    const out = execFileSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
-    return out.split(/\r?\n/).find(Boolean)?.trim() ?? null
-  } catch {
-    return null
-  }
-}
-
 /** 按顺序找第一个装了的命令；Windows 上的 .cmd 包装需要通过 shell 启动 */
 function firstOnPath(candidates: [string, string[]][]): Launch | null {
   for (const [cmd, args] of candidates) {
-    const p = which(cmd)
+    const p = findOnPath(cmd)[0]
     if (!p) continue
     const shell = /\.(cmd|bat)$/i.test(p)
     return { cmd: shell ? `"${p}"` : p, args, shell }

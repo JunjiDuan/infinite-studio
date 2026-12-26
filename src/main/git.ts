@@ -4,9 +4,15 @@ import path from 'node:path'
 import { ipcMain, shell } from 'electron'
 import type { GitBranch, GitChange, GitCommit, GitFile, GitLog, GitOp, GitStatus } from '../shared/types'
 import { tm } from './i18n'
+import { decodeLines, decodeText } from './textCodec'
 
 /** 在 root 下运行 git，返回 stdout */
-function git(root: string, args: string[], opts: { timeout?: number } = {}): Promise<string> {
+async function git(root: string, args: string[], opts: { timeout?: number } = {}): Promise<string> {
+  return (await gitRaw(root, args, opts)).toString('utf8')
+}
+
+/** 同上，返回原始字节：文件内容不一定是 UTF-8 */
+function gitRaw(root: string, args: string[], opts: { timeout?: number } = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -14,6 +20,7 @@ function git(root: string, args: string[], opts: { timeout?: number } = {}): Pro
       {
         cwd: root,
         maxBuffer: 64 * 1024 * 1024,
+        encoding: 'buffer',
         windowsHide: true,
         timeout: opts.timeout ?? 0,
         // 路径按字面匹配（文件名里有 * ? [ 时不当通配符）；网络操作不在后台等终端输入
@@ -218,7 +225,15 @@ export function registerGitIpc(): void {
     try {
       // 只列打开的文件夹里的改动（打开的是仓库的子文件夹时，外面的改动不显示）
       const out = await git(root, ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--', '.'])
-      return { ok: true, hasCommits: await hasCommits(root), ...parseStatus(out, await repoPrefix(root)) }
+      const prefix = await repoPrefix(root)
+      const st = parseStatus(out, prefix)
+      if (prefix) {
+        // 提交的是整个暂存区：文件夹外面已暂存的（和冲突的）文件也要列出来，否则会在不知情的情况下一起提交
+        const all = parseStatus(await git(root, ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--untracked-files=no']), prefix)
+        st.staged = all.staged
+        st.conflicts = all.conflicts
+      }
+      return { ok: true, hasCommits: await hasCommits(root), ...st }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { ok: false, reason: 'no-git' }
       const msg = String((e as { stderr?: string }).stderr ?? '')
@@ -249,7 +264,8 @@ export function registerGitIpc(): void {
     try {
       const head = await hasCommits(root)
       if (paths === null) {
-        if (head) await git(root, ['reset', '-q', 'HEAD', '--', '.'])
+        // 列表里有文件夹外面的已暂存文件，所以是整个暂存区
+        if (head) await git(root, ['reset', '-q', 'HEAD'])
         else await git(root, ['rm', '-r', '-q', '--cached', '.'])
       } else if (head) await inChunks(root, ['reset', '-q', 'HEAD'], checkPaths(paths))
       else await inChunks(root, ['rm', '-r', '-q', '--cached'], checkPaths(paths))
@@ -301,7 +317,8 @@ export function registerGitIpc(): void {
     if (!/^(HEAD|:|[0-9a-f]{7,40}\^?)$/i.test(ref) || file.startsWith('-')) throw new Error('invalid ref')
     try {
       // ./ 开头表示相对当前目录（打开的是仓库的子文件夹时，file 是相对这个子文件夹的）
-      return await git(root, ['show', ref === ':' ? `:./${file}` : `${ref}:./${file}`])
+      // 和打开文件时一样识别编码（UTF-8 / GBK），否则 GBK 文件的对比全是乱码
+      return decodeText(await gitRaw(root, ['show', ref === ':' ? `:./${file}` : `${ref}:./${file}`])).text
     } catch {
       return ''
     }
@@ -310,7 +327,7 @@ export function registerGitIpc(): void {
   /** 改动的统一 diff（AI 生成提交信息、代码审查用）；staged 为 true 时只看暂存区。太长时截断 */
   ipcMain.handle('git:diff', async (_e, root: string, staged: boolean): Promise<string> => {
     try {
-      const out = await git(root, ['diff', ...(staged ? ['--cached'] : []), '--no-color', '--no-ext-diff', '-U3', '--relative'])
+      const out = decodeLines(await gitRaw(root, ['diff', ...(staged ? ['--cached'] : []), '--no-color', '--no-ext-diff', '-U3', '--relative']))
       return out.length > 200_000 ? out.slice(0, 200_000) + '\n… (diff truncated)' : out
     } catch (e) {
       throw gitError(e)

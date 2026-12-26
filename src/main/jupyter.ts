@@ -1,11 +1,11 @@
 import { app, ipcMain, type WebContents } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, promises as fs } from 'node:fs'
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { JupyterCommand, JupyterEvent, JupyterStart, JupyterStartOpts } from '../shared/types'
 import { invoke } from '../shared/shell'
 import { childEnv } from './plugins'
-import { cachedToolchains, detectLanguage, sh } from './toolchains'
+import { cachedToolchains, detectLanguage, findVenv, sh } from './toolchains'
 import { tm } from './i18n'
 
 /**
@@ -13,8 +13,6 @@ import { tm } from './i18n'
  * 通过标准输入输出和这里交换一行一个的 JSON。这样不需要在 Node 里装 ZeroMQ，也不用开 Jupyter 服务器。
  * 内核用的 Python 就是桥接脚本的 Python：优先 Notebook 所在目录（向上直到工作区根）里的虚拟环境，其次系统的 Python。
  */
-
-const isWin = process.platform === 'win32'
 
 const BRIDGE = String.raw`
 import sys, json, threading, queue, time
@@ -188,30 +186,6 @@ async function bridgeFile(): Promise<string> {
   return file
 }
 
-/** 从 Notebook 所在目录向上找虚拟环境，最多到工作区根目录（没有工作区时最多 4 层） */
-function findVenv(dir: string, root?: string | null): string | null {
-  const names = ['.venv', 'venv', 'env', '.env']
-  const exe = isWin ? path.join('Scripts', 'python.exe') : path.join('bin', 'python')
-  const stop = root ? path.resolve(root).toLowerCase() : null
-  let cur = path.resolve(dir)
-  for (let depth = 0; depth < 12; depth++) {
-    for (const n of names) {
-      const p = path.join(cur, n, exe)
-      if (existsSync(p)) return p
-    }
-    const up = path.dirname(cur)
-    if (up === cur || (stop && cur.toLowerCase() === stop) || (!stop && depth >= 3)) break
-    cur = up
-  }
-  // conda 环境：激活后有 CONDA_PREFIX
-  const conda = process.env.CONDA_PREFIX
-  if (conda) {
-    const p = isWin ? path.join(conda, 'python.exe') : path.join(conda, 'bin', 'python')
-    if (existsSync(p)) return p
-  }
-  return null
-}
-
 function stop(id: number): void {
   const k = kernels.get(id)
   if (!k) return
@@ -243,12 +217,18 @@ export function registerJupyterIpc(): void {
 
     const script = await bridgeFile()
     const id = nextId++
-    const proc = spawn(python, ['-u', script, opts.kernel || 'python3', cwd], {
-      cwd,
-      env: childEnv({ PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' }),
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe']
-    })
+    let proc: ChildProcess
+    try {
+      proc = spawn(python, ['-u', script, opts.kernel || 'python3', cwd], {
+        cwd,
+        env: childEnv({ PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' }),
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe']
+      })
+    } catch (err) {
+      // python.exe 损坏等情况下 spawn 直接抛错
+      return { ok: false, reason: 'error', detail: `${python}\n${String((err as Error)?.message ?? err)}` }
+    }
     const k: Kernel = { proc, wc }
     kernels.set(id, k)
     const send = (ev: JupyterEvent) => {
@@ -281,17 +261,23 @@ export function registerJupyterIpc(): void {
     proc.stdin!.on('error', () => {})
     proc.on('error', (err) => {
       stderr += String(err)
+      // 进程根本没启动起来时不会有 exit 事件，要自己通知界面
+      if (proc.pid === undefined) onEnd(-1)
     })
     // 窗口关闭或重新加载：关掉它的所有内核
     const onDestroyed = () => stop(id)
-    proc.on('exit', (code) => {
+    let ended = false
+    const onEnd = (code: number | null) => {
+      if (ended) return
+      ended = true
       clearTimeout(k.killTimer)
       kernels.delete(id)
       if (wc.isDestroyed()) return
       // 内核结束了就摘掉窗口上的回调，重启很多次内核也不会越积越多
       wc.off('destroyed', onDestroyed)
       wc.send('jupyter:exit', id, code ?? -1, stderr)
-    })
+    }
+    proc.on('exit', onEnd)
     wc.once('destroyed', onDestroyed)
     return { ok: true, session: id, python }
   })

@@ -331,6 +331,13 @@ async function commitEdit(value: string): Promise<void> {
           expanded.add(to + d.slice(ed.path.length))
         }
       }
+      // 已读过的子目录内容跟着换路径，否则展开着的文件夹会显示成空的，里面的展开状态也会被当成“已删除”清掉
+      const moved = (p: string) => to + p.slice(ed.path.length)
+      for (const [d, list] of [...cache]) {
+        if (!isUnder(d, ed.path)) continue
+        cache.delete(d)
+        cache.set(moved(d), list.map((e) => ({ ...e, path: moved(e.path) })))
+      }
       selected = to
       saveExpanded()
       await invalidatePaths([ed.path, to])

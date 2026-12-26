@@ -156,6 +156,17 @@ export interface SearchResult {
   total: number
   truncated: boolean
   error?: string
+  /** 太大（超过 1 MB）没有搜索的文本文件数 */
+  skippedLarge?: number
+}
+
+export interface ReplaceResult {
+  files: number
+  replaced: number
+  /** 没能替换的文件（编码写不了、没有写权限等），内容保持不变 */
+  failed: { path: string; message: string }[]
+  /** 正则太耗时，中途停止：后面的文件没有处理 */
+  stalled?: boolean
 }
 
 export interface GitCommit {
@@ -449,12 +460,14 @@ export interface Api {
   search: {
     /** 返回 null 表示已被更新的搜索取代 */
     run(id: number, root: string, query: string, opts: SearchOptions): Promise<SearchResult | null>
-    replace(query: string, opts: SearchOptions, replacement: string, files: string[]): Promise<{ files: number; replaced: number }>
+    replace(query: string, opts: SearchOptions, replacement: string, files: string[]): Promise<ReplaceResult>
   }
   settings: {
     load(): Promise<Settings | null>
     /** 只传改动过的顶层字段，主进程合并进磁盘上的设置（多个窗口不会互相覆盖） */
     save(patch: Partial<Settings>): Promise<void>
+    /** 窗口关闭前调用：同步送达主进程 */
+    saveNow(patch: Partial<Settings>): void
   }
   /** 插件市场：从 GitHub 插件仓库安装的插件 */
   market: {
@@ -510,11 +523,12 @@ export interface Api {
     /** 检测插件对应的命令行工具是否已安装 */
     detect(id: string): Promise<PluginStatus>
     /** 编程语言插件：在终端里运行这个文件的命令 */
-    runPlan(id: string, file: string): Promise<RunPlan | { error: string }>
+    /** root：打开的文件夹，用来找项目的虚拟环境 */
+    runPlan(id: string, file: string, root?: string | null): Promise<RunPlan | { error: string }>
   }
   debug: {
     /** 准备调试（需要时先编译）并启动调试适配器；之后页面用 DAP 和适配器对话 */
-    start(pluginId: string, file: string): Promise<DebugStart>
+    start(pluginId: string, file: string, root?: string | null): Promise<DebugStart>
     send(session: number, msg: unknown): void
     stop(session: number): void
     onMessage(cb: (session: number, msg: unknown) => void): () => void
@@ -643,7 +657,7 @@ export interface JupyterStartOpts {
 
 export type JupyterStart =
   | { ok: true; session: number; python: string }
-  | { ok: false; reason: 'no-python'; detail?: string }
+  | { ok: false; reason: 'no-python' | 'error'; detail?: string }
 
 export type JupyterCommand =
   | { cmd: 'execute'; id: number; code: string }

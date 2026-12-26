@@ -25,6 +25,8 @@ export interface Tab {
   enc?: TextEncodingInfo
   /** 文件里有无效字节（既不是 UTF-8 也不是 GBK），保存会把它们换成 U+FFFD */
   lossy?: boolean
+  /** 最近一次由这里写到磁盘的内容：区分自己保存引起的文件变化 */
+  diskText?: string
 }
 
 /** 自定义视图标签 */
@@ -715,6 +717,8 @@ export async function openFile(rawPath: string, o: OpenOptions = {}): Promise<Ta
     }
     // 读文件期间可能已被别处打开
     if (findTab(path)) return openFile(path, o)
+    // 复用的模型可能是很久以前读的（工作区外的文件没有监听）：以刚读到的磁盘内容为准
+    if (r.ok && model.getValue(monaco.editor.EndOfLinePreference.TextDefined) !== r.content) model.setValue(r.content)
     if (activate && enc?.encoding === 'gbk') toast(t('“{0}” 是 GBK 编码，保存时会保持 GBK', basename(path)))
     if (lossy) toast(t('“{0}” 包含无法识别的字符编码，显示可能有乱码；保存会把这些字节替换掉', basename(path)))
     doc = { path, model, savedVersion: model.getAlternativeVersionId(), enc, lossy }
@@ -1698,10 +1702,12 @@ export function renderEditorTabs(): void {
 /* ---------------- 保存 ---------------- */
 
 export async function saveTab(tab: Tab, quiet = false): Promise<boolean> {
-  const content = tab.model.getValue(monaco.editor.EndOfLinePreference.TextDefined)
   // 文件在磁盘上已经不在原位置（被删除，或被改名 / 移动但没认出新路径）：直接写会在旧位置凭空建出一个文件
   if (gone.has(pathKey(tab.path)) && !confirm(t('“{0}” 已在磁盘上被删除或移走。保存会在原位置重新创建这个文件，继续吗？', basename(tab.path)))) return false
+  // 确认框关掉之后再取内容和版本号，两者必须是同一时刻的：写盘期间继续输入的内容不算已保存
   if (tab.lossy && !confirm(t('“{0}” 的编码无法识别，打开时无效的字节已被替换。保存会永久改变这些字节，仍然保存吗？', basename(tab.path)))) return false
+  const content = tab.model.getValue(monaco.editor.EndOfLinePreference.TextDefined)
+  const version = tab.model.getAlternativeVersionId()
   try {
     try {
       await window.api.fs.writeFile(tab.path, content, tab.enc)
@@ -1713,7 +1719,8 @@ export async function saveTab(tab: Tab, quiet = false): Promise<boolean> {
       await window.api.fs.writeFile(tab.path, content, tab.enc)
     }
     tab.lossy = false
-    tab.savedVersion = tab.model.getAlternativeVersionId()
+    tab.savedVersion = version
+    tab.diskText = content
     gone.delete(pathKey(tab.path))
     void rememberId(tab.path)
     fire('saved', tab)
@@ -1834,6 +1841,7 @@ export async function saveTabAs(tab: Tab): Promise<boolean> {
   }
 
   const content = tab.model.getValue(monaco.editor.EndOfLinePreference.TextDefined)
+  const typed = tab.model.getVersionId()
   let enc = tab.enc
   try {
     try {
@@ -1854,10 +1862,13 @@ export async function saveTabAs(tab: Tab): Promise<boolean> {
   for (const g of [...groups]) for (const it of [...g.items]) if (it.type === 'view' && otherViews.includes(it.spec)) closeItem(g, it)
 
   // 原文件没保存的修改不写回去：这个标签直接变成新文件，而且是“已保存”的状态
+  // （写盘期间又输入了内容的话，仍算有未保存的修改）
+  const stale = tab.model.getVersionId() !== typed
   retargetTab(tab, to)
   tab.enc = enc
   tab.lossy = false
-  tab.savedVersion = tab.model.getAlternativeVersionId()
+  tab.savedVersion = stale ? -1 : tab.model.getAlternativeVersionId()
+  tab.diskText = content
   gone.delete(pathKey(to))
   fileIds.delete(pathKey(to))
   void rememberId(to)
@@ -2004,6 +2015,8 @@ export async function reloadFromDisk(path: string): Promise<void> {
   const current = tab.model.getValue(monaco.editor.EndOfLinePreference.TextDefined)
   if (r.content === current) return
   if (isDirty(tab)) {
+    // 是自己刚保存的内容（保存后又继续输入了），磁盘上并没有别人改过
+    if (r.content === tab.diskText) return
     toast(t('“{0}” 在磁盘上被修改了，保存会覆盖它', basename(tab.path)))
     return
   }

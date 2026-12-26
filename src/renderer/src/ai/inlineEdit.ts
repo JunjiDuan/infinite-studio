@@ -26,7 +26,7 @@ interface Session {
   editor: Editor
   model: Model
   mode: Mode
-  /** 改写前的原文（整行，不含最后的换行） */
+  /** 改写前的原文（整行，不含最后的换行；换行统一为 \n，和生成的代码逐行比较） */
   original: string
   /** 跟踪区域在文档里的位置（用户在别处编辑时会跟着移动） */
   track: monaco.editor.IEditorDecorationsCollection
@@ -157,6 +157,12 @@ function regionRange(s: Session): monaco.Range | null {
   const r = s.track.getRange(0)
   if (!r) return null
   return new monaco.Range(r.startLineNumber, 1, r.endLineNumber, s.model.getLineMaxColumn(r.endLineNumber))
+}
+
+/** 生成的代码还没写进去时，原文以编辑器里现在的内容为准：打开输入框之后、生成期间用户可能又改过 */
+function refreshOriginal(s: Session): void {
+  const r = s.applied ? null : regionRange(s)
+  if (r) s.original = s.model.getValueInRange(r, monaco.editor.EndOfLinePreference.LF)
 }
 
 function setRegion(s: Session, startLine: number, endLine: number): void {
@@ -293,7 +299,7 @@ function startSession(editor: Editor, mode: Mode, startLine: number, endLine: nu
     editor,
     model,
     mode,
-    original: model.getValueInRange(new monaco.Range(startLine, 1, endLine, model.getLineMaxColumn(endLine))),
+    original: model.getValueInRange(new monaco.Range(startLine, 1, endLine, model.getLineMaxColumn(endLine)), monaco.editor.EndOfLinePreference.LF),
     track: editor.createDecorationsCollection(),
     marks: editor.createDecorationsCollection(),
     phase: 'prompt',
@@ -395,14 +401,17 @@ async function run(s: Session, instruction: string): Promise<void> {
   const r = await req.done
   s.cancel = undefined
   if (sessions.get(s.editor) !== s) return
-  if (!r.ok) {
+  if (!r.ok || r.truncated) {
     s.phase = s.history.length ? 'review' : 'prompt'
     if (s.history.length) applyLast(s)
     renderActions(s)
-    setStatus(s, r.cancelled ? t('已停止') : r.error, r.cancelled ? '' : 'error')
+    // 被截断的代码不完整，写进文件会丢掉后半段
+    if (r.ok) setStatus(s, t('代码太长，生成的内容不完整，没有应用。请缩小范围再试'), 'error')
+    else setStatus(s, r.cancelled ? t('已停止') : r.error, r.cancelled ? '' : 'error')
     s.ui.input.focus()
     return
   }
+  refreshOriginal(s)
   let code = extractCode(r.text).replace(/\r\n/g, '\n').replace(/\n+$/, '')
   if (s.mode === 'after') code = s.original + '\n' + code
   s.history = [...messages, { role: 'assistant', content: r.text }]
@@ -419,6 +428,7 @@ function applyLast(s: Session): void {
 
 function applyCode(s: Session, code: string): void {
   lastCode.set(s, code)
+  refreshOriginal(s)
   const range = writeRegion(s, code)
   if (!range) return finish(s)
   s.applied = true

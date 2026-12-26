@@ -8,6 +8,7 @@ import type { PluginStatus, RunPlan, ToolComponent } from '../shared/plugins'
 import { andThen, invoke, quote, shellKind } from '../shared/shell'
 import { childEnv } from './plugins'
 import { tm } from './i18n'
+import { decodeLines } from './textCodec'
 
 /**
  * 编程语言插件的工具链：检测解释器 / 编译器 / 调试器 / 语言服务，生成安装命令和运行命令。
@@ -29,8 +30,9 @@ export function exec(file: string, args: string[], opts: { timeout?: number; cwd
     execFile(
       file,
       args,
-      { timeout: opts.timeout ?? 15000, cwd: opts.cwd, windowsHide: true, env: childEnv(), maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' },
-      (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout ?? ''}${stderr ?? ''}` })
+      { timeout: opts.timeout ?? 15000, cwd: opts.cwd, windowsHide: true, env: childEnv(), maxBuffer: 4 * 1024 * 1024, encoding: 'buffer' },
+      // 中文 Windows 上 reg、javac 等按 GBK 输出
+      (err, stdout, stderr) => resolve({ ok: !err, out: decodeLines(stdout) + decodeLines(stderr) })
     )
   })
 }
@@ -155,6 +157,32 @@ async function probePython(exe: string, pre: string[] = []): Promise<PythonInfo 
   } catch {
     return null
   }
+}
+
+/** 从文件所在目录向上找虚拟环境的 Python，最多到工作区根目录（文件不在工作区里时最多 4 层） */
+export function findVenv(dir: string, root?: string | null): string | null {
+  const names = ['.venv', 'venv', 'env', '.env']
+  const exe = isWin ? path.join('Scripts', 'python.exe') : path.join('bin', 'python')
+  const rel = root ? path.relative(path.resolve(root), path.resolve(dir)) : '..'
+  const inside = !!root && !rel.startsWith('..') && !path.isAbsolute(rel)
+  const stop = inside ? norm(path.resolve(root!)) : null
+  let cur = path.resolve(dir)
+  for (let depth = 0; depth < (stop ? 40 : 4); depth++) {
+    for (const n of names) {
+      const p = path.join(cur, n, exe)
+      if (existsSync(p)) return p
+    }
+    const up = path.dirname(cur)
+    if (up === cur || norm(cur) === stop) break
+    cur = up
+  }
+  // conda 环境：激活后有 CONDA_PREFIX
+  const conda = process.env.CONDA_PREFIX
+  if (conda) {
+    const p = isWin ? path.join(conda, 'python.exe') : path.join(conda, 'bin', 'python')
+    if (existsSync(p)) return p
+  }
+  return null
 }
 
 async function findPython(): Promise<PythonInfo | null> {
@@ -478,9 +506,12 @@ export function ccArgs(file: string, exe: string, extra: string[] = []): string[
 }
 
 /** 在终端里运行当前文件的命令 */
-export async function runPlan(id: string, file: string): Promise<RunPlan> {
+export async function runPlan(id: string, file: string, root?: string | null): Promise<RunPlan> {
   const key = ({ python: 'python', java: 'java', cpp: 'cpp', csharp: 'csharp' } as const)[id]
   if (!key) throw new Error(tm('未知插件：{0}', id))
+  // 项目有虚拟环境时用它的 Python，依赖都装在里面
+  const venv = id === 'python' ? findVenv(path.dirname(file), root) : null
+  if (venv) return { cwd: path.dirname(file), command: invoke(sh, venv, [file]) }
   if (!cache[key]) await detectLanguage(id)
   if (id === 'python') {
     const py = cache.python

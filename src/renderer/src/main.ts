@@ -64,7 +64,7 @@ import { initNextEdit } from './ai/nextEdit'
 import { initTerminalFix } from './ai/terminalFix'
 import { askDebugAi, initDebugAi } from './ai/debugAi'
 import { reviewChanges } from './ai/gitAi'
-import { MAX_RECENT_FILES, type SideView, emit, isFocus, isRailVisible, isSidebarVisible, loadSettings, on, persist, setSpace, state } from './store'
+import { MAX_RECENT_FILES, type SideView, emit, flushSettings, isFocus, isRailVisible, isSidebarVisible, loadSettings, on, persist, setSpace, state } from './store'
 import { THEMES, applyCssVars } from './theme'
 import { createThemePicker } from './themePicker'
 import { collapse, installRipples, viewTransition } from './motion'
@@ -113,7 +113,7 @@ const MENUS: MenuDef[] = [
       { label: t('另存为…'), key: 'Ctrl Shift S', disabled: !canSaveAs(), run: () => void saveActiveAs() },
       { label: t('全部保存'), disabled: !anyDirty(), run: () => void saveAll() },
       'sep',
-      { label: t('关闭标签'), key: 'Ctrl W', disabled: !activeTab(), run: () => closeTab() },
+      { label: t('关闭标签'), key: 'Ctrl W', disabled: !hasItems(), run: () => closeTab() },
       'sep',
       { label: t('系统设置'), run: () => openSettings('system') },
       { label: t('智慧能力'), run: () => openSettings('ai') },
@@ -398,6 +398,7 @@ const editorArea = h('main', { class: 'editor-area' }, editorWrap, panelEl)
 const stBranch = h('span', { class: 'st-item' })
 const stProblems = h('span', { class: 'st-item' })
 const stCursor = h('span', { class: 'st-item' })
+const stEnc = h('span', { class: 'st-item' })
 const stEol = h('span', { class: 'st-item' })
 const stLang = h('span', { class: 'st-item' })
 const stLsp = h('button', { class: 'st-item st-lsp', title: t('点击重启语言服务'), onClick: () => void restartLsp() })
@@ -410,7 +411,7 @@ const statusbar = h(
   stDebug,
   h('span', { class: 'grow' }),
   stCursor,
-  h('span', { class: 'st-item' }, 'UTF-8'),
+  stEnc,
   stEol,
   stLang,
   stLsp,
@@ -491,6 +492,8 @@ function renderStatus(): void {
   const pos = getEditor()?.getPosition()
   stCursor.textContent = tab && pos ? t('行 {0}，列 {1}', pos.lineNumber, pos.column) : ''
   stCursor.hidden = !tab
+  stEnc.textContent = tab?.enc?.encoding === 'gbk' ? 'GBK' : tab?.enc?.bom ? 'UTF-8 BOM' : 'UTF-8'
+  stEnc.hidden = !tab
   stEol.textContent = tab ? (tab.model.getEOL() === '\r\n' ? 'CRLF' : 'LF') : ''
   stEol.hidden = !tab
   stLang.textContent = tab ? languageName(tab.model.getLanguageId()) : ''
@@ -775,8 +778,8 @@ function showSideView(view: SideView, toggle = false): void {
 const SIDE_DEFAULT = 240
 const SIDE_MIN = 170
 
-/** 能否通过拖动把侧栏拉出来（没打开文件夹时只有插件视图可以） */
-const canShowSidebar = (): boolean => !!state.root || state.sideView === 'plugins' || state.sideView === 'monitor'
+/** 能否通过拖动把侧栏拉出来（没打开文件夹时只有插件、运行和调试、系统监视器视图可以） */
+const canShowSidebar = (): boolean => !!state.root || state.sideView === 'plugins' || state.sideView === 'debug' || state.sideView === 'monitor'
 
 // 拖动分隔条调整侧栏宽度；拖得比最小宽度的一半还窄就隐藏，隐藏后从左边缘往右拖又能拉出来
 sideSash.addEventListener('mousedown', (e) => {
@@ -854,6 +857,7 @@ function requestClose(): void {
 }
 
 window.addEventListener('beforeunload', (e) => {
+  flushSettings()
   if (closing || !anyDirty()) return
   e.preventDefault()
   e.returnValue = false
@@ -1022,6 +1026,7 @@ window.addEventListener(
     else if (ctrl && e.shiftKey && k === 'n') window.api.win.newWindow()
     else if (ctrl && e.shiftKey && k === 's') void saveActiveAs()
     else if (ctrl && k === 's') void saveActive()
+    else if (ctrl && e.shiftKey && k === 'o') runEditorAction('editor.action.quickOutline')
     else if (ctrl && k === 'o') void pickFolder()
     else if (ctrl && k === 'w') closeTab()
     else if (ctrl && k === 'b') toggleSidebar()

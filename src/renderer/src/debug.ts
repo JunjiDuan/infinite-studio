@@ -564,7 +564,7 @@ let showDebugSide: (() => void) | null = null
 export async function runActiveFile(): Promise<void> {
   const r = await readyPlugin()
   if (!r) return
-  const plan = await window.api.plugins.runPlan(r.def.id, r.file)
+  const plan = await window.api.plugins.runPlan(r.def.id, r.file, state.root)
   if ('error' in plan) return toast(plan.error)
   await programTerminal(plan.cwd, t('运行'), plan.command)
 }
@@ -572,7 +572,7 @@ export async function runActiveFile(): Promise<void> {
 /** F5：没有调试会话时开始调试当前文件；暂停时继续 */
 export async function debugOrContinue(): Promise<void> {
   if (session?.status === 'stopped') return session.exec('continue')
-  if (session && session.status !== 'ended') return
+  if (starting || (session && session.status !== 'ended')) return
   const r = await readyPlugin()
   if (!r) return
   await startDebug(r.def, r.file)
@@ -581,18 +581,20 @@ export async function debugOrContinue(): Promise<void> {
 let lastLaunch: { def: PluginDef; file: string } | null = null
 
 async function startDebug(def: PluginDef, file: string): Promise<void> {
+  // 上一次还在编译 / 启动适配器：再启动一个的话，先启动的那个就没人管了
+  if (starting) return
+  starting = true
   if (session) await session.stop()
   lastLaunch = { def, file }
   consoleOut.replaceChildren()
   showConsole()
   showDebugSide?.()
   log(t('正在启动调试：{0}', state.root ? relative(state.root, file) : basename(file)) + '\n', 'info')
-  starting = true
   emit('debug')
   renderDebugView()
   let r
   try {
-    r = await window.api.debug.start(def.id, file)
+    r = await window.api.debug.start(def.id, file, state.root)
   } finally {
     starting = false
   }

@@ -6,6 +6,7 @@ import path from 'node:path'
 import { PLUGINS, type PluginStatus } from '../shared/plugins'
 import { tm } from './i18n'
 import { resetLspServers } from './lsp'
+import { findOnPath } from './proc'
 import { detectLanguage, runPlan } from './toolchains'
 
 const isWin = process.platform === 'win32'
@@ -31,8 +32,7 @@ function run(file: string, args: string[], env = childEnv()): Promise<string | n
 
 /** 在 PATH 里找命令；Windows 上优先 .exe，其次 .cmd（PowerShell 可能禁止运行 .ps1） */
 export async function locate(command: string): Promise<string | null> {
-  const out = await run(isWin ? 'where.exe' : 'which', [command])
-  const hits = (out ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  const hits = findOnPath(command)
   const found = isWin ? (hits.find((p) => /\.exe$/i.test(p)) ?? hits.find((p) => /\.cmd$/i.test(p))) : hits[0]
   if (found) return found
   // 应用启动之后才安装的工具不在当前进程的 PATH 里：再查常见的安装位置
@@ -154,9 +154,9 @@ async function detect(id: string): Promise<PluginStatus> {
 
 export function registerPluginIpc(): void {
   ipcMain.handle('plugins:detect', (_e, id: string) => detect(id))
-  ipcMain.handle('plugins:runPlan', async (_e, id: string, file: string) => {
+  ipcMain.handle('plugins:runPlan', async (_e, id: string, file: string, root?: string | null) => {
     try {
-      return await runPlan(id, file)
+      return await runPlan(id, file, root)
     } catch (e) {
       return { error: String((e as Error)?.message ?? e) }
     }

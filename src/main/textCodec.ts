@@ -78,3 +78,33 @@ export function encodeText(text: string, opts: { encoding?: TextEncodingName; bo
   const body = Buffer.from(text, 'utf8')
   return opts.bom ? Buffer.concat([BOM, body]) : body
 }
+
+/**
+ * 命令行程序的输出 / 混有多个文件内容的 diff：逐行识别 UTF-8 或 GBK。
+ * 中文 Windows 上很多程序按系统代码页（GBK）输出，同一段输出里两种编码可能都有。
+ */
+export function decodeLines(buf: Buffer): string {
+  const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  try {
+    return strict.decode(buf)
+  } catch {
+    /* 有不是 UTF-8 的行 */
+  }
+  const out: string[] = []
+  for (let at = 0; at < buf.length; ) {
+    const nl = buf.indexOf(10, at)
+    const end = nl < 0 ? buf.length : nl + 1
+    const line = buf.subarray(at, end)
+    at = end
+    try {
+      out.push(strict.decode(line))
+    } catch {
+      try {
+        out.push(new TextDecoder('gbk', { fatal: true }).decode(line))
+      } catch {
+        out.push(line.toString('utf8'))
+      }
+    }
+  }
+  return out.join('')
+}
